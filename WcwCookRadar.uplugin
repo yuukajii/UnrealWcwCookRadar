@@ -3,7 +3,7 @@
 	"Version": 5,
 	"VersionName": "0.5.3",
 	"FriendlyName": "WCW Cook Radar",
-	"Description": "Data-driven cook-time & multi-platform spec auditor for Texture2D, StaticMesh, SkeletalMesh, and Material with JP/EN locale support, flat NormalMap & LightmapUV checks, WizTree-style HTML Folder Size Tree, and CI Summary.json.",
+	"Description": "Data-driven cook-time & multi-platform spec auditor for Texture2D, StaticMesh, SkeletalMesh, and Material with JP/EN locale support, flat NormalMap & LightmapUV checks, per-directory HTML Folder Size Tree, and CI Summary.json.",
 	"Category": "WcwExpansion",
 	"CreatedBy": "WinterCrownWORKS",
 	"CreatedByURL": "https://winter-crown-works.com",

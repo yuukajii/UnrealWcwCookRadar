@@ -753,7 +753,7 @@ bool FWcwCookRadarEngine::RunAudit(const FWcwRadarRunOptions& Options, FWcwRadar
 
 	OutReport.TotalAssetsScanned = UniqueScannedPackages.Num();
 
-	// Build folder-level size & finding aggregation for WizTree-style HTML Folder Size Tree
+	// Build folder-level size & finding aggregation for per-directory HTML Folder Size Tree
 	TMap<FString, int64> AssetMaxSavedMap;
 	for (const FWcwRadarFinding& F : OutReport.Findings)
 	{

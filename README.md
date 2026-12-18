@@ -17,6 +17,14 @@
 * **PDF Manual (English)**: [`Doc/WcwCookRadar_UserManual_v0.5.3_en.pdf`](Doc/WcwCookRadar_UserManual_v0.5.3_en.pdf)
 * **PDF Manual (Japanese)**: [`Doc/WcwCookRadar_UserManual_v0.5.3_ja.pdf`](Doc/WcwCookRadar_UserManual_v0.5.3_ja.pdf)
 
+### Demonstration Video (YouTube — 4K Captured in UE 5.8 `CitySample`)
+
+[![WCW Cook Radar v0.5.3 4K Trailer](https://img.youtube.com/vi/wlteJv5uWbo/maxresdefault.jpg)](https://www.youtube.com/watch?v=wlteJv5uWbo)
+
+| Demo Video | Key Workflow Shown | YouTube Link |
+| ----- | ----- | ----- |
+| **Full Overview Trailer** (`4K` / 1m14s) | 1-Click Quick Setup, 21,473-asset static audit (`~3.93 GB` reclaimable), live `Open` & `Message Log` Editor jump, `Folder Size Tree`, and `Texture2D / Mesh / Material` diffs | [https://www.youtube.com/watch?v=wlteJv5uWbo](https://www.youtube.com/watch?v=wlteJv5uWbo) |
+
 ### Key Features
 
 * **1-Click Quick Setup (`Tools -> WCW Cook Radar -> Quick Setup`)**
@@ -31,7 +39,7 @@
 * **Interactive HTML Dashboard, Folder Size Tree & Local Editor Bridge**
   * Outputs standalone zero-dependency `Saved/CookRadarReports/CookRadar_Latest.html` & `.json` with 200-row pagination, 1-line collapsible rows (`Intent` vs. `Cooked` vs. `Action`), Severity / AssetType (`Texture2D` / `StaticMesh` / `SkeletalMesh` / `Material`) / Platform / Rule filters, sorting, and instant `JP / EN` toggle.
   * **Cross-Platform Coalescing**: Multi-platform audits (`DefaultTargetPlatforms` or `-TargetPlatform=PlatA+PlatB`) merge identical findings into a single `All` (or `PlatA, PlatB`) row while preserving platform-specific differences.
-  * **Folder Size Tree**: WizTree-style per-folder breakdown summing estimated cooked VRAM across all scanned `Texture2D` assets (including healthy textures), reclaimable memory, and Error/Warning counts.
+  * **Folder Size Tree**: Per-directory breakdown summing estimated cooked VRAM across all scanned `Texture2D` assets (including healthy textures), reclaimable memory, and Error/Warning counts.
   * **1-Click Jump**: `Open` connects to the running UE Editor via local HTTP bridge (`127.0.0.1:38420`), falling back cleanly to copying `Wcw.CookRadar.Open` when the Editor is offline.
 
 ![RuleSet Quick Actions](Doc/images/01_quick_actions.png)
@@ -107,7 +115,7 @@ UnrealEditor-Cmd.exe YourProject.uproject -run=WcwCookRadar -TargetPlatform=Wind
 * **HTML ダッシュボード・Folder Size Tree・エディタ連携**
   * 外部ネットワーク不要の単一 HTML（`Saved/CookRadarReports/CookRadar_Latest.html`）を出力。200 件ページング、1 行折りたたみ（展開で `Intent / Cooked / Action` 表示）、種別（`Material` 含む）・重大度・プラットフォーム・ルールフィルタ、ソート、および右上の **`JP / EN`** 即時切替に対応。
   * **複数プラットフォーム横断統合**: `DefaultTargetPlatforms` や Commandlet で複数プラットフォームを監査した際、同一結果の検出行は `All`（または `"PlatA, PlatB"`）へ 1 行統合されます。
-  * **Folder Size Tree**: WizTree 風のフォルダ別一覧。問題のない正常な `Texture2D` を含む全スキャンテクスチャの推定 Cook 容量・削減見込・Error/Warning 件数を俯瞰できます。
+  * **Folder Size Tree**: フォルダ別の容量・検出件数ツリー一覧。問題のない正常な `Texture2D` を含む全スキャンテクスチャの推定 Cook 容量・削減見込・Error/Warning 件数を俯瞰できます。
   * **1 クリックジャンプ**: `Open` ボタンはローカル HTTP ブリッジ（`127.0.0.1:38420`）経由で起動中の UE エディタへ直接遷移します（未起動時は `Copy UE Cmd` に自動フォールバック）。
 
 ### 導入手順・Commandlet 実行例
