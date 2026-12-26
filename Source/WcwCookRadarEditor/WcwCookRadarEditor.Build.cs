@@ -37,7 +37,8 @@ public class WcwCookRadarEditor : ModuleRules
 			"SlateCore",
 			"Json",
 			"JsonUtilities",
-			"HTTPServer",
+			"Sockets",
+			"Networking",
 			"RHI",
 			"RenderCore"
 		});

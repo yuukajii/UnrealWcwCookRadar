@@ -11,7 +11,10 @@
 #include "Misc/DateTime.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "Framework/Docking/TabManager.h"
 #include "Subsystems/AssetEditorSubsystem.h"
+#include "Widgets/SWindow.h"
+#include "WcwCookRadarHttpBridge.h"
 #include "WcwCookRadarSettings.h"
 
 #define LOCTEXT_NAMESPACE "WcwCookRadarReporter"
@@ -109,6 +112,11 @@ bool FWcwCookRadarReporter::JumpToAssetInEditor(const FString& AssetObjectPath, 
 			AssetEditorSubsystem->OpenEditorForAsset(LoadedObj);
 		}
 	}
+
+	if (TSharedPtr<SWindow> RootWindow = FGlobalTabmanager::Get()->GetRootWindow())
+	{
+		RootWindow->BringToFront(/*bForce=*/false);
+	}
 	return true;
 }
 
@@ -159,8 +167,8 @@ void FWcwCookRadarReporter::PublishToMessageLog(const FWcwRadarAuditReport& Repo
 		const TCHAR* ScanModeStr = Report.bUsedCookedAssetRegistry ? TEXT("Cooked AssetRegistry") : TEXT("Editor /Game/ Scan");
 		const double SavedMB = Report.TotalEstimatedSavedBytes / (1024.0 * 1024.0);
 		const FString HeaderText = FWcwCookRadarLocale::IsJapanese()
-			? FString::Printf(TEXT("[Summary] Platforms: %s | Scanned: %d assets (Tex:%d / SM:%d / SKM:%d / Mat:%d | %s) | Errors: %d | Warnings: %d | Info: %d | Excluded: %d | 推定削減可能メモリ/VRAM: %.2f MB"), *PlatformJoin, Report.TotalAssetsScanned, Report.ScannedTextureCount, Report.ScannedStaticMeshCount, Report.ScannedSkeletalMeshCount, Report.ScannedMaterialCount, ScanModeStr, Report.ErrorCount, Report.WarningCount, Report.InfoCount, Report.ExcludedFindingCount, SavedMB)
-			: FString::Printf(TEXT("[Summary] Platforms: %s | Scanned: %d assets (Tex:%d / SM:%d / SKM:%d / Mat:%d | %s) | Errors: %d | Warnings: %d | Info: %d | Excluded: %d | Est. Reclaimable Memory: %.2f MB"), *PlatformJoin, Report.TotalAssetsScanned, Report.ScannedTextureCount, Report.ScannedStaticMeshCount, Report.ScannedSkeletalMeshCount, Report.ScannedMaterialCount, ScanModeStr, Report.ErrorCount, Report.WarningCount, Report.InfoCount, Report.ExcludedFindingCount, SavedMB);
+			? FString::Printf(TEXT("[Summary] Platforms: %s | Scanned: %d assets (Tex:%d / SM:%d / SKM:%d / Mat:%d | Loaded:%d / Pruned:%d | %s) | Errors: %d | Warnings: %d | Info: %d | Excluded: %d | 推定削減可能メモリ/VRAM: %.2f MB"), *PlatformJoin, Report.TotalAssetsScanned, Report.ScannedTextureCount, Report.ScannedStaticMeshCount, Report.ScannedSkeletalMeshCount, Report.ScannedMaterialCount, Report.DirectLoadedAssetCount, Report.ZeroLoadPrunedAssetCount, ScanModeStr, Report.ErrorCount, Report.WarningCount, Report.InfoCount, Report.ExcludedFindingCount, SavedMB)
+			: FString::Printf(TEXT("[Summary] Platforms: %s | Scanned: %d assets (Tex:%d / SM:%d / SKM:%d / Mat:%d | Loaded:%d / Pruned:%d | %s) | Errors: %d | Warnings: %d | Info: %d | Excluded: %d | Est. Reclaimable Memory: %.2f MB"), *PlatformJoin, Report.TotalAssetsScanned, Report.ScannedTextureCount, Report.ScannedStaticMeshCount, Report.ScannedSkeletalMeshCount, Report.ScannedMaterialCount, Report.DirectLoadedAssetCount, Report.ZeroLoadPrunedAssetCount, ScanModeStr, Report.ErrorCount, Report.WarningCount, Report.InfoCount, Report.ExcludedFindingCount, SavedMB);
 		HeaderMsg->AddToken(FTextToken::Create(FText::FromString(HeaderText)));
 		RadarLog.AddMessage(HeaderMsg);
 	}
@@ -272,11 +280,13 @@ bool FWcwCookRadarReporter::SaveJsonAndHtmlReports(
 	{
 		TArray<FString> SumLines;
 		SumLines.Add(TEXT("{"));
-		SumLines.Add(TEXT("  \"version\": \"0.4.0\","));
+		SumLines.Add(FString::Printf(TEXT("  \"version\": \"%s\","), WCW_COOK_RADAR_VERSION_TEXT));
 		SumLines.Add(FString::Printf(TEXT("  \"projectName\": \"%s\","), *Report.ProjectName.ReplaceCharWithEscapedChar()));
 		SumLines.Add(FString::Printf(TEXT("  \"generatedAtIso8601\": \"%s\","), *Report.GeneratedAtIso8601));
 		SumLines.Add(FString::Printf(TEXT("  \"language\": \"%s\","), *Report.LanguageCode));
 		SumLines.Add(FString::Printf(TEXT("  \"totalAssetsScanned\": %d,"), Report.TotalAssetsScanned));
+		SumLines.Add(FString::Printf(TEXT("  \"directLoadedAssetCount\": %d,"), Report.DirectLoadedAssetCount));
+		SumLines.Add(FString::Printf(TEXT("  \"zeroLoadPrunedAssetCount\": %d,"), Report.ZeroLoadPrunedAssetCount));
 		SumLines.Add(FString::Printf(TEXT("  \"errorCount\": %d,"), Report.ErrorCount));
 		SumLines.Add(FString::Printf(TEXT("  \"warningCount\": %d,"), Report.WarningCount));
 		SumLines.Add(FString::Printf(TEXT("  \"infoCount\": %d,"), Report.InfoCount));
@@ -295,7 +305,8 @@ bool FWcwCookRadarReporter::SaveJsonAndHtmlReports(
 
 	Html.Add(TEXT("<!DOCTYPE html><html lang=\"ja\"><head><meta charset=\"UTF-8\">"));
 	Html.Add(TEXT("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">"));
-	Html.Add(FString::Printf(TEXT("<title>WCW Cook Radar v0.4.0 - %s</title>"), *WcwReporterInternal::EscapeHtml(Report.ProjectName)));
+	Html.Add(FString::Printf(TEXT("<meta name=\"generator\" content=\"WCW Cook Radar v%s\">"), WCW_COOK_RADAR_VERSION_TEXT));
+	Html.Add(FString::Printf(TEXT("<title>WCW Cook Radar v%s - %s</title>"), WCW_COOK_RADAR_VERSION_TEXT, *WcwReporterInternal::EscapeHtml(Report.ProjectName)));
 	Html.Add(TEXT("<style>"));
 	Html.Add(TEXT(":root{color-scheme:light dark;--bg:#0f1117;--card:#181b23;--border:#2b3040;--text:#e6e9ef;--muted:#9aa3b5;--err:#ff5c5c;--warn:#f5b942;--info:#4da3ff;--ok:#3dd68c;}"));
 	Html.Add(TEXT("@media(prefers-color-scheme:light){:root{--bg:#f5f7fb;--card:#ffffff;--border:#dce1ec;--text:#171a24;--muted:#5b6375;--err:#d92d20;--warn:#b54708;--info:#175cd3;--ok:#067647;}}"));
@@ -326,29 +337,31 @@ bool FWcwCookRadarReporter::SaveJsonAndHtmlReports(
 	Html.Add(TEXT(".btn{background:transparent;color:var(--text);border:1px solid var(--border);border-radius:5px;padding:3px 8px;font-size:11px;cursor:pointer;margin-right:4px;margin-top:4px;}"));
 	Html.Add(TEXT(".btn:hover,.btn.active{border-color:var(--info);color:var(--info);}.btn.active{background:rgba(77,163,255,0.12);}"));
 	Html.Add(TEXT(".pager-bar{display:flex;align-items:center;gap:10px;margin:10px 0;font-size:12px;color:#475569}.toast{position:fixed;bottom:18px;right:18px;background:var(--card);border:1px solid var(--info);padding:8px 14px;border-radius:8px;font-size:12px;display:none;}"));
-	Html.Add(TEXT(".topbar-actions{display:flex;gap:8px;align-items:center;} .tab-bar{display:flex;gap:8px;margin-bottom:14px;}"));
+	Html.Add(TEXT(".topbar-actions{display:flex;gap:8px;align-items:center;} .bridge-pill{font-size:11px;padding:3px 9px;border-radius:999px;border:1px solid var(--border);color:var(--muted);cursor:pointer;user-select:none;} .bridge-pill.online{border-color:var(--ok);color:var(--ok);background:rgba(61,214,140,0.10);} .tab-bar{display:flex;gap:8px;margin-bottom:14px;}"));
 	Html.Add(TEXT(".tree-table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--border);border-radius:10px;overflow:hidden;}"));
 	Html.Add(TEXT(".tree-bar-bg{width:120px;height:8px;background:var(--border);border-radius:4px;overflow:hidden;display:inline-block;vertical-align:middle;margin-right:6px;}"));
 	Html.Add(TEXT(".tree-bar-fill{height:100%;background:var(--info);} .badge-cook{background:rgba(61,214,140,0.16);color:var(--ok);padding:2px 6px;border-radius:4px;font-size:11px;}"));
 	Html.Add(TEXT("</style></head><body>"));
 
 	Html.Add(TEXT("<div class=\"header\">"));
-	Html.Add(FString::Printf(TEXT("<h1>WCW Cook Radar v0.5.3 Audit Report — %s</h1>"), *WcwReporterInternal::EscapeHtml(Report.ProjectName)));
+	Html.Add(FString::Printf(TEXT("<h1>WCW Cook Radar v%s Audit Report — %s</h1>"), WCW_COOK_RADAR_VERSION_TEXT, *WcwReporterInternal::EscapeHtml(Report.ProjectName)));
 	Html.Add(FString::Printf(TEXT("<div class=\"meta\">Generated: %s | Source: %s | RuleSet: %s</div>"),
 		*WcwReporterInternal::EscapeHtml(Report.GeneratedAtIso8601),
 		Report.bUsedCookedAssetRegistry ? TEXT("Cooked AssetRegistry") : TEXT("Editor /Game/ Scan"),
 		*WcwReporterInternal::EscapeHtml(Report.RuleSetPath)));
-	Html.Add(TEXT("<div class=\"topbar-actions\"><button class=\"btn\" id=\"langToggle\" onclick=\"toggleLang()\">JP / EN</button></div></div>"));
+	Html.Add(TEXT("<div class=\"topbar-actions\"><span class=\"bridge-pill\" id=\"bridgeStatus\" onclick=\"probeBridge(true)\" title=\"Click to re-check running UE Editor connection\">UE Bridge: Checking...</span><button class=\"btn\" id=\"langToggle\" onclick=\"toggleLang()\">JP / EN</button></div></div>"));
 	Html.Add(TEXT("<div class=\"tab-bar\"><button class=\"btn active\" id=\"tabFindings\" onclick=\"switchTab('findings')\">Findings</button><button class=\"btn\" id=\"tabTree\" onclick=\"switchTab('tree')\">Folder Size Tree</button></div>"));
 
 	Html.Add(TEXT("<div class=\"kpi-grid\">"));
 	Html.Add(FString::Printf(
-		TEXT("<div class=\"kpi\"><div class=\"kpi-label\" data-ja=\"検査アセット総数\" data-en=\"Total Assets Scanned\">Total Assets Scanned</div><div class=\"kpi-val\">%d</div><div class=\"kpi-sub\">Tex:%d / SM:%d / SKM:%d / Mat:%d | Excluded:%d</div></div>"),
+		TEXT("<div class=\"kpi\"><div class=\"kpi-label\" data-ja=\"検査アセット総数\" data-en=\"Total Assets Scanned\">Total Assets Scanned</div><div class=\"kpi-val\">%d</div><div class=\"kpi-sub\">Tex:%d / SM:%d / SKM:%d / Mat:%d | Loaded:%d / Pruned:%d | Excluded:%d</div></div>"),
 		Report.TotalAssetsScanned,
 		Report.ScannedTextureCount,
 		Report.ScannedStaticMeshCount,
 		Report.ScannedSkeletalMeshCount,
 		Report.ScannedMaterialCount,
+		Report.DirectLoadedAssetCount,
+		Report.ZeroLoadPrunedAssetCount,
 		Report.ExcludedFindingCount));
 	Html.Add(FString::Printf(TEXT("<div class=\"kpi\"><div class=\"kpi-label\" data-ja=\"Errors (要修正)\" data-en=\"Errors\">Errors</div><div class=\"kpi-val c-err\">%d</div></div>"), Report.ErrorCount));
 	Html.Add(FString::Printf(TEXT("<div class=\"kpi\"><div class=\"kpi-label\" data-ja=\"Warnings (警告)\" data-en=\"Warnings\">Warnings</div><div class=\"kpi-val c-warn\">%d</div></div>"), Report.WarningCount));
@@ -429,7 +442,7 @@ bool FWcwCookRadarReporter::SaveJsonAndHtmlReports(
 	}
 	Html.Add(TEXT("</tbody></table></div>"));
 
-	Html.Add(TEXT("<script>"));
+	Html.Add(TEXT("<div id=\"toast\" class=\"toast\"></div><script>"));
 	Html.Add(TEXT("const RADAR_ROWS=["));
 	for (int32 RowIdx = 0; RowIdx < Report.Findings.Num(); ++RowIdx)
 	{
@@ -472,9 +485,17 @@ bool FWcwCookRadarReporter::SaveJsonAndHtmlReports(
 	Html.Add(TEXT("let curLang='") + Report.LanguageCode + TEXT("';"));
 	Html.Add(TEXT("function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\\x22/g,'&quot;');}"));
 	Html.Add(TEXT("function fmtMB(b){return b>0?(b/1048576).toFixed(2)+' MB':'\u2014';}"));
-	Html.Add(TEXT("function copyText(t,msg){navigator.clipboard.writeText(t);const el=document.getElementById('toast');el.textContent=msg;el.style.display='block';clearTimeout(window._tt);window._tt=setTimeout(()=>el.style.display='none',2400);}"));
+	Html.Add(TEXT("function copyText(t,msg){if(navigator.clipboard&&window.isSecureContext){navigator.clipboard.writeText(t).catch(()=>fallbackCopy(t));}else{fallbackCopy(t);}showToast(msg);}function fallbackCopy(t){const ta=document.createElement('textarea');ta.value=t;ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.select();try{document.execCommand('copy');}catch(_){}document.body.removeChild(ta);}"));
 	Html.Add(TEXT("function copyRow(i,k){const r=RADAR_ROWS[i];if(!r)return;const m=(curLang==='ja')?(k==='cmd'?'UE Cmdコピー完了: Cmd欄に貼ると開きます':(k==='name'?'アセット名をコピーしました':'除外用パスをコピーしました')):(k==='cmd'?'Copied UE Cmd':(k==='name'?'Copied name':'Copied path'));copyText(k==='cmd'?r.cmd:(k==='name'?r.name:r.path),m);}"));
-	Html.Add(TEXT("async function openInUe(i){const r=RADAR_ROWS[i];if(!r)return;try{const c=new AbortController();const t=setTimeout(()=>c.abort(),900);const res=await fetch('http://127.0.0.1:38420/open?asset='+encodeURIComponent(r.path),{signal:c.signal});clearTimeout(t);if(res.ok){const j=await res.json();if(j&&j.ok){const el=document.getElementById('toast');el.textContent=(curLang==='ja'?'UEエディタで開きました: ':'Opened in UE: ')+r.name;el.style.display='block';clearTimeout(window._tt);window._tt=setTimeout(()=>el.style.display='none',2400);return;}}}catch(e){}copyText(r.cmd,curLang==='ja'?'UEに接続できないため Cmd をコピーしました':'UE unreachable; copied UE Cmd');}"));
+	Html.Add(FString::Printf(TEXT("const BRIDGE_PREF=%d,BRIDGE_FIRST=%d,BRIDGE_LAST=%d,IS_FILE=(location.protocol==='file:');let activePort=BRIDGE_PREF,jpSeq=0;"), FWcwCookRadarHttpBridge::GetBoundPort(), FWcwCookRadarHttpBridge::FirstBridgePort, FWcwCookRadarHttpBridge::LastBridgePort));
+	Html.Add(TEXT("function showToast(msg){const el=document.getElementById('toast');if(!el)return;el.textContent=msg;el.style.display='block';clearTimeout(window._tt);window._tt=setTimeout(()=>el.style.display='none',2600);}"));
+	Html.Add(TEXT("function setBridgeBadge(ok,port){const b=document.getElementById('bridgeStatus');if(!b)return;if(ok){activePort=port;b.className='bridge-pill online';b.textContent=(curLang==='ja'?'● UE接続中 (:':'● UE Connected (:')+port+')';}else{b.className='bridge-pill';b.textContent=(curLang==='ja'?'○ UE未接続 (Cmdコピー)':'○ UE Offline (Cmd Copy)');}}"));
+	Html.Add(TEXT("function callBridgeJsonp(port,route,qs,timeoutMs){return new Promise((resolve,reject)=>{const cb='__wcw_cb_'+(++jpSeq)+'_'+Date.now();const sc=document.createElement('script');let done=false;const tm=setTimeout(()=>{if(done)return;done=true;cleanup();reject(new Error('timeout'));},timeoutMs);function cleanup(){clearTimeout(tm);try{delete window[cb];}catch(_){window[cb]=undefined;}if(sc.parentNode)sc.parentNode.removeChild(sc);}window[cb]=function(data){if(done)return;done=true;cleanup();resolve(data);};sc.onerror=function(){if(done)return;done=true;cleanup();reject(new Error('net'));};sc.src='http://127.0.0.1:'+port+route+'?'+(qs?qs+'&':'')+'cb='+cb;document.head.appendChild(sc);});}"));
+	Html.Add(TEXT("async function callBridgePort(port,route,qs,timeoutMs){if(IS_FILE){return await callBridgeJsonp(port,route,qs,timeoutMs);}try{const c=new AbortController();const t=setTimeout(()=>c.abort(),timeoutMs);const res=await fetch('http://127.0.0.1:'+port+route+(qs?'?'+qs:''),{signal:c.signal,cache:'no-store'});clearTimeout(t);if(res.ok)return await res.json();}catch(_){}return await callBridgeJsonp(port,route,qs,timeoutMs);}"));
+	Html.Add(TEXT("function candidatePorts(){const out=[activePort];if(!out.includes(BRIDGE_PREF))out.push(BRIDGE_PREF);for(let p=BRIDGE_FIRST;p<=BRIDGE_LAST;++p){if(!out.includes(p))out.push(p);}return out;}"));
+	Html.Add(TEXT("let probing=false;async function probeBridge(manual){if(probing)return false;probing=true;try{const ports=candidatePorts();for(let i=0;i<ports.length;++i){const p=ports[i];try{const j=await callBridgePort(p,'/ping','',i===0?1800:450);if(j&&j.ok){setBridgeBadge(true,p);if(manual)showToast((curLang==='ja'?'UEエディタに接続しました (:':'Connected to UE Editor (:')+p+')');probing=false;return true;}}catch(_){}}setBridgeBadge(false,0);if(manual)showToast(curLang==='ja'?'起動中のUEエディタが見つかりません':'No running UE Editor detected');}finally{probing=false;}return false;}"));
+	Html.Add(TEXT("async function openInUe(i){const r=RADAR_ROWS[i];if(!r)return;const qs='asset='+encodeURIComponent(r.path);const tryPorts=[activePort];if(!tryPorts.includes(BRIDGE_PREF))tryPorts.push(BRIDGE_PREF);for(const p of tryPorts){try{const j=await callBridgePort(p,'/open',qs,15000);if(j&&j.ok){setBridgeBadge(true,p);showToast((curLang==='ja'?'UEエディタへ送信しました: ':'Sent to UE Editor: ')+r.name);return;}if(j&&j.reason){showToast((curLang==='ja'?'アセットが見つかりません: ':'Asset not found: ')+r.path);return;}}catch(_){}}if(await probeBridge(false)){try{const j=await callBridgePort(activePort,'/open',qs,15000);if(j&&j.ok){showToast((curLang==='ja'?'UEエディタへ送信しました: ':'Sent to UE Editor: ')+r.name);return;}}catch(_){}}setBridgeBadge(false,0);copyText(r.cmd,curLang==='ja'?'UE未接続のため Cmd をコピーしました':'UE unreachable; copied UE Cmd');}"));
+	Html.Add(TEXT("window.addEventListener('focus',()=>{probeBridge(false);});"));
 	Html.Add(TEXT("const expandedRows=new Set();function toggleRow(i){if(expandedRows.has(i))expandedRows.delete(i);else expandedRows.add(i);renderPage();}function setAllRows(open){const tp=Math.max(1,Math.ceil(filteredRows.length/PAGE_SIZE)),st=(curPage-1)*PAGE_SIZE,sl=filteredRows.slice(st,st+PAGE_SIZE);sl.forEach(x=>{if(open)expandedRows.add(x.idx);else expandedRows.delete(x.idx);});renderPage();}"));
 	Html.Add(TEXT("function applyFilters(){const s=document.getElementById('fSev').value,t=document.getElementById('fType').value,p=document.getElementById('fPlat').value,r=document.getElementById('fRule').value,q=document.getElementById('fSearch').value.toLowerCase(),so=document.getElementById('fSort').value;"));
 	Html.Add(TEXT("filteredRows=RADAR_ROWS.filter(x=>(!s||x.sev===s)&&(!t||x.type===t)&&(!p||x.plat===p||(p!=='All'&&(x.plat==='All'||x.plat.split(', ').includes(p))))&&(!r||x.rule===r)&&(!q||(x.name+' '+x.path+' '+x.tag+' '+x.sja+' '+x.sen+' '+x.cooked).toLowerCase().includes(q)));"));
@@ -486,7 +507,7 @@ bool FWcwCookRadarReporter::SaveJsonAndHtmlReports(
 	Html.Add(TEXT("function applyTreeControls(){const q=document.getElementById('tSearch').value.toLowerCase(),so=document.getElementById('tSort').value,tb=document.getElementById('treeBody'),rows=Array.from(tb.querySelectorAll('tr'));"));
 	Html.Add(TEXT("rows.sort((a,b)=>{if(so==='save_desc')return Number(b.dataset.save)-Number(a.dataset.save);if(so==='err_desc')return Number(b.dataset.err)-Number(a.dataset.err);if(so==='name_asc')return a.dataset.folder.localeCompare(b.dataset.folder);return Number(b.dataset.size)-Number(a.dataset.size);});rows.forEach(r=>{r.style.display=(!q||r.dataset.folder.includes(q))?'':'none';tb.appendChild(r);});}"));
 	Html.Add(TEXT("function switchTab(t){document.getElementById('viewFindings').style.display=(t==='findings')?'':'none';document.getElementById('viewTree').style.display=(t==='tree')?'':'none';document.getElementById('tabFindings').classList.toggle('active',t==='findings');document.getElementById('tabTree').classList.toggle('active',t==='tree');}"));
-	Html.Add(TEXT("function applyLang(){document.querySelectorAll('[data-ja][data-en]').forEach(el=>{el.textContent=(curLang==='ja')?el.getAttribute('data-ja'):el.getAttribute('data-en');});} function toggleLang(){curLang=(curLang==='ja')?'en':'ja';renderPage();} applyFilters();"));
+	Html.Add(TEXT("function applyLang(){document.querySelectorAll('[data-ja][data-en]').forEach(el=>{el.textContent=(curLang==='ja')?el.getAttribute('data-ja'):el.getAttribute('data-en');});const b=document.getElementById('bridgeStatus');if(b&&b.classList.contains('online'))setBridgeBadge(true,activePort);else if(b&&!probing)setBridgeBadge(false,0);} function toggleLang(){curLang=(curLang==='ja')?'en':'ja';renderPage();} applyFilters();probeBridge(false);"));
 	Html.Add(TEXT("</script></body></html>"));
 
 	const FString FinalHtml = FString::Join(Html, LINE_TERMINATOR);

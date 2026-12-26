@@ -73,12 +73,15 @@ int32 UWcwCookRadarCommandlet::Main(const FString& Params)
 	FWcwCookRadarReporter::SaveJsonAndHtmlReports(Report, HtmlPath, JsonPath);
 
 	UE_LOG(LogWcwCookRadar, Display,
-		TEXT("WCW Cook Radar finished: Scanned=%d (Tex:%d/SM:%d/SKM:%d/Mat:%d) | Errors=%d | Warnings=%d | Info=%d | ReclaimableMemory=%.2f MB | HTML='%s'"),
+		TEXT("WCW Cook Radar v%s finished: Scanned=%d (Tex:%d/SM:%d/SKM:%d/Mat:%d | Loaded:%d / ZeroLoadPruned:%d) | Errors=%d | Warnings=%d | Info=%d | ReclaimableMemory=%.2f MB | HTML='%s'"),
+		WCW_COOK_RADAR_VERSION_TEXT,
 		Report.TotalAssetsScanned,
 		Report.ScannedTextureCount,
 		Report.ScannedStaticMeshCount,
 		Report.ScannedSkeletalMeshCount,
 		Report.ScannedMaterialCount,
+		Report.DirectLoadedAssetCount,
+		Report.ZeroLoadPrunedAssetCount,
 		Report.ErrorCount,
 		Report.WarningCount,
 		Report.InfoCount,

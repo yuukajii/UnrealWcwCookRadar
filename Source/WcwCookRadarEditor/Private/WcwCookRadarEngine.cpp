@@ -413,6 +413,49 @@ bool FWcwCookRadarEngine::RunAudit(const FWcwRadarRunOptions& Options, FWcwRadar
 		}
 	}
 
+	const bool bUseSelectiveLoad = (!Settings || Settings->bSelectiveLoadPruneUnmatchedAssets);
+
+	// Shared uncooked Editor AssetRegistry query (executed at most ONCE across all platforms instead of N times)
+	bool bQueriedSharedEditorAssets = false;
+	TArray<FAssetData> SharedEditorCandidateAssets;
+	auto GetSharedEditorCandidates = [&]() -> const TArray<FAssetData>&
+	{
+		if (!bQueriedSharedEditorAssets)
+		{
+			bQueriedSharedEditorAssets = true;
+			FARFilter Filter;
+			if (CleanFolderFilters.Num() > 0)
+			{
+				for (const FString& Folder : CleanFolderFilters)
+				{
+					FString NoTrailing = Folder.LeftChop(1);
+					Filter.PackagePaths.Add(*NoTrailing);
+				}
+			}
+			else
+			{
+				Filter.PackagePaths.Add(TEXT("/Game"));
+			}
+			if (bScanTextures)       { Filter.ClassPaths.Add(Texture2DClassPath); }
+			if (bScanStaticMeshes)   { Filter.ClassPaths.Add(StaticMeshClassPath); }
+			if (bScanSkeletalMeshes) { Filter.ClassPaths.Add(SkeletalMeshClassPath); }
+			if (bScanMaterials)      { Filter.ClassPaths.Add(MaterialClassPath); }
+			Filter.bRecursivePaths = true;
+			EditorRegistry.GetAssets(Filter, SharedEditorCandidateAssets);
+		}
+		return SharedEditorCandidateAssets;
+	};
+
+	struct FWcwAssetAuditWorkItem
+	{
+		FAssetData AssetData;
+		EWcwRadarAssetType AssetType = EWcwRadarAssetType::Texture2D;
+		TArray<int32, TInlineAllocator<8>> ActivePlatformIndices;
+	};
+
+	TArray<FWcwAssetAuditWorkItem> WorkItems;
+	TMap<FSoftObjectPath, int32> WorkItemIndexByPath;
+
 	for (int32 PlatIdx = 0; PlatIdx < ResolvedPlatforms.Num(); ++PlatIdx)
 	{
 		const ITargetPlatform* Platform = ResolvedPlatforms[PlatIdx];
@@ -423,11 +466,13 @@ bool FWcwCookRadarEngine::RunAudit(const FWcwRadarRunOptions& Options, FWcwRadar
 
 		const FString PlatName = Platform->PlatformName();
 		const bool bScanMaterialsThisPlatform = bScanMaterials && (PlatIdx == 0 || bHasPlatformSpecificMaterialRule);
-		TArray<FAssetData> CandidateAssets;
+
+		TArray<FAssetData> CookedCandidates;
+		const TArray<FAssetData>* PlatformCandidatesPtr = nullptr;
 
 		if (Options.ExplicitAssets.Num() > 0)
 		{
-			CandidateAssets = Options.ExplicitAssets;
+			PlatformCandidatesPtr = &Options.ExplicitAssets;
 		}
 		else
 		{
@@ -440,49 +485,36 @@ bool FWcwCookRadarEngine::RunAudit(const FWcwRadarRunOptions& Options, FWcwRadar
 				{
 					OutReport.bUsedCookedAssetRegistry = true;
 					bLoadedCookedBin = true;
-					CookedState.EnumerateAllAssets(TSet<FName>(), [&CandidateAssets](const FAssetData& AssetData)
+					CookedState.EnumerateAllAssets(TSet<FName>(), [&CookedCandidates](const FAssetData& AssetData)
 					{
 						if (AssetData.PackageName.ToString().StartsWith(TEXT("/Game/"), ESearchCase::IgnoreCase))
 						{
-							CandidateAssets.Add(AssetData);
+							CookedCandidates.Add(AssetData);
 						}
 						return true;
 					});
 					UE_LOG(LogWcwCookRadar, Display, TEXT("[%s] Loaded %d cooked /Game/ assets from '%s'."),
-						*PlatName, CandidateAssets.Num(), *CookedBinPath);
+						*PlatName, CookedCandidates.Num(), *CookedBinPath);
+					PlatformCandidatesPtr = &CookedCandidates;
 				}
 			}
 
 			if (!bLoadedCookedBin)
 			{
-				FARFilter Filter;
-				if (CleanFolderFilters.Num() > 0)
-				{
-					for (const FString& Folder : CleanFolderFilters)
-					{
-						FString NoTrailing = Folder.LeftChop(1);
-						Filter.PackagePaths.Add(*NoTrailing);
-					}
-				}
-				else
-				{
-					Filter.PackagePaths.Add(TEXT("/Game"));
-				}
-				if (bScanTextures)       { Filter.ClassPaths.Add(Texture2DClassPath); }
-				if (bScanStaticMeshes)   { Filter.ClassPaths.Add(StaticMeshClassPath); }
-				if (bScanSkeletalMeshes) { Filter.ClassPaths.Add(SkeletalMeshClassPath); }
-				if (bScanMaterialsThisPlatform) { Filter.ClassPaths.Add(MaterialClassPath); }
-				Filter.bRecursivePaths = true;
-				EditorRegistry.GetAssets(Filter, CandidateAssets);
+				PlatformCandidatesPtr = &GetSharedEditorCandidates();
 			}
 		}
 
-		const TArray<FString> NeverCookPrefixes = WcwRadarEngineInternal::GatherNeverCookPrefixes(Platform);
+		if (!PlatformCandidatesPtr)
+		{
+			continue;
+		}
 
-		TArray<FAssetData> FilteredAssets;
-		FilteredAssets.Reserve(CandidateAssets.Num());
+		const TArray<FString> NeverCookPrefixes = WcwRadarEngineInternal::GatherNeverCookPrefixes(Platform);
 		TSet<FSoftObjectPath> SeenAssetsThisPlatform;
-		for (const FAssetData& Asset : CandidateAssets)
+		SeenAssetsThisPlatform.Reserve(PlatformCandidatesPtr->Num());
+
+		for (const FAssetData& Asset : *PlatformCandidatesPtr)
 		{
 			const FSoftObjectPath ObjPath = Asset.GetSoftObjectPath();
 			if (SeenAssetsThisPlatform.Contains(ObjPath))
@@ -490,9 +522,25 @@ bool FWcwCookRadarEngine::RunAudit(const FWcwRadarRunOptions& Options, FWcwRadar
 				continue;
 			}
 			SeenAssetsThisPlatform.Add(ObjPath);
-			const FString PkgFolderWithSlash = Asset.PackagePath.ToString() + TEXT("/");
+
+			EWcwRadarAssetType ResolvedType = EWcwRadarAssetType::Texture2D;
+			const bool bIsTex = (Asset.AssetClassPath == Texture2DClassPath);
+			const bool bIsSM  = (Asset.AssetClassPath == StaticMeshClassPath);
+			const bool bIsSKM = (Asset.AssetClassPath == SkeletalMeshClassPath);
+			const bool bIsMat = (Asset.AssetClassPath == MaterialClassPath);
+
+			if (bIsTex)       { ResolvedType = EWcwRadarAssetType::Texture2D; }
+			else if (bIsSM)   { ResolvedType = EWcwRadarAssetType::StaticMesh; }
+			else if (bIsSKM)  { ResolvedType = EWcwRadarAssetType::SkeletalMesh; }
+			else if (bIsMat)  { ResolvedType = EWcwRadarAssetType::Material; }
+			else
+			{
+				continue;
+			}
+
 			if (Options.ExplicitAssets.Num() == 0)
 			{
+				const FString PkgFolderWithSlash = Asset.PackagePath.ToString() + TEXT("/");
 				if (!PkgFolderWithSlash.StartsWith(TEXT("/Game/"), ESearchCase::IgnoreCase))
 				{
 					continue;
@@ -517,56 +565,178 @@ bool FWcwCookRadarEngine::RunAudit(const FWcwRadarRunOptions& Options, FWcwRadar
 					continue;
 				}
 
-				const bool bIsTex = bScanTextures && (Asset.AssetClassPath == Texture2DClassPath);
-				const bool bIsSM  = bScanStaticMeshes && (Asset.AssetClassPath == StaticMeshClassPath);
-				const bool bIsSKM = bScanSkeletalMeshes && (Asset.AssetClassPath == SkeletalMeshClassPath);
-				const bool bIsMat = bScanMaterialsThisPlatform && (Asset.AssetClassPath == MaterialClassPath);
-				if (!bIsTex && !bIsSM && !bIsSKM && !bIsMat)
+				const bool bWantTex = bScanTextures && bIsTex;
+				const bool bWantSM  = bScanStaticMeshes && bIsSM;
+				const bool bWantSKM = bScanSkeletalMeshes && bIsSKM;
+				const bool bWantMat = bScanMaterialsThisPlatform && bIsMat;
+				if (!bWantTex && !bWantSM && !bWantSKM && !bWantMat)
 				{
 					continue;
 				}
 			}
 
-			FilteredAssets.Add(Asset);
+			if (const int32* ExistingWorkIdx = WorkItemIndexByPath.Find(ObjPath))
+			{
+				WorkItems[*ExistingWorkIdx].ActivePlatformIndices.AddUnique(PlatIdx);
+			}
+			else
+			{
+				const int32 NewWorkIdx = WorkItems.AddDefaulted();
+				WorkItems[NewWorkIdx].AssetData = Asset;
+				WorkItems[NewWorkIdx].AssetType = ResolvedType;
+				WorkItems[NewWorkIdx].ActivePlatformIndices.Add(PlatIdx);
+				WorkItemIndexByPath.Add(ObjPath, NewWorkIdx);
+			}
+		}
+	}
+
+	const FString JoinedPlatLabel = FString::Join(OutReport.AuditedPlatforms, TEXT(", "));
+	FScopedSlowTask SlowTask(
+		(float)WorkItems.Num(),
+		FText::Format(LOCTEXT("AuditingUnifiedAssets", "WCW Cook Radar: Auditing {0} unique assets ({1})..."),
+			FText::AsNumber(WorkItems.Num()),
+			FText::FromString(JoinedPlatLabel)));
+	if (!IsRunningCommandlet())
+	{
+		SlowTask.MakeDialog(/*bShowCancelButton=*/true);
+	}
+
+	int32 NewlyLoadedSinceLastGC = 0;
+	constexpr int32 TransientLoadGCBatchSize = 400;
+
+	for (const FWcwAssetAuditWorkItem& WorkItem : WorkItems)
+	{
+		if (!IsRunningCommandlet() && SlowTask.ShouldCancel())
+		{
+			break;
+		}
+		SlowTask.EnterProgressFrame(1.0f);
+
+		const FAssetData& Asset = WorkItem.AssetData;
+		const EWcwRadarAssetType ItemType = WorkItem.AssetType;
+		const bool bWasAlreadyLoaded = Asset.IsAssetLoaded();
+
+		// --- Stage 1: Zero-Load Conservative Pre-Check (0% Accuracy Loss) ---
+		// Only apply AssetRegistry TagsAndValues pruning when the asset is NOT dirty/loaded in memory.
+		if (bUseSelectiveLoad)
+		{
+			const bool bAllowTagPruning = !bWasAlreadyLoaded;
+			bool bMayMatchAnyRule = false;
+
+			for (const int32 PlatIdx : WorkItem.ActivePlatformIndices)
+			{
+				const ITargetPlatform* Platform = ResolvedPlatforms[PlatIdx];
+				if (!Platform)
+				{
+					continue;
+				}
+				const FString PlatName = Platform->PlatformName();
+
+				for (const FWcwCookRadarRule& Rule : EffectiveRules)
+				{
+					if (ItemType == EWcwRadarAssetType::Material && Rule.TargetPlatforms.Num() == 0 && PlatIdx > 0)
+					{
+						continue;
+					}
+					if (Rule.MayMatchPreLoad(Asset, ItemType, PlatName, bAllowTagPruning))
+					{
+						bMayMatchAnyRule = true;
+						break;
+					}
+				}
+				if (bMayMatchAnyRule)
+				{
+					break;
+				}
+			}
+
+			if (!bMayMatchAnyRule)
+			{
+				if (ItemType == EWcwRadarAssetType::Texture2D && !bWasAlreadyLoaded)
+				{
+					// Estimate Folder Size Tree bytes from AssetRegistry tags + DeviceProfiles without GetAsset().
+					// If tags are missing on a legacy unsaved asset, fall through to Stage 2 load for exact bytes.
+					bool bAllPlatEstimated = true;
+					int64 MaxEstBytes = 0;
+					for (const int32 PlatIdx : WorkItem.ActivePlatformIndices)
+					{
+						int64 PlatEst = 0;
+						if (!FWcwTextureSpecResolver::TryEstimateBytesFromAssetData(Asset, ResolvedPlatforms[PlatIdx], PlatEst))
+						{
+							bAllPlatEstimated = false;
+							break;
+						}
+						MaxEstBytes = FMath::Max(MaxEstBytes, PlatEst);
+					}
+
+					if (bAllPlatEstimated)
+					{
+						UniqueScannedTextures.Add(Asset.PackageName);
+						UniqueScannedPackages.Add(Asset.PackageName);
+						int64& MaxCur = AssetMaxBytesMap.FindOrAdd(Asset.PackageName.ToString());
+						MaxCur = FMath::Max(MaxCur, MaxEstBytes);
+						OutReport.ZeroLoadPrunedAssetCount++;
+						continue;
+					}
+				}
+				else if (!bWasAlreadyLoaded)
+				{
+					if (ItemType == EWcwRadarAssetType::StaticMesh)        { UniqueScannedStaticMeshes.Add(Asset.PackageName); }
+					else if (ItemType == EWcwRadarAssetType::SkeletalMesh) { UniqueScannedSkeletalMeshes.Add(Asset.PackageName); }
+					else if (ItemType == EWcwRadarAssetType::Material)     { UniqueScannedMaterials.Add(Asset.PackageName); }
+					UniqueScannedPackages.Add(Asset.PackageName);
+					OutReport.ZeroLoadPrunedAssetCount++;
+					continue;
+				}
+			}
 		}
 
-		FScopedSlowTask SlowTask(
-			(float)FilteredAssets.Num(),
-			FText::Format(LOCTEXT("AuditingPlatformAssets", "WCW Cook Radar: Auditing {0} ({1} assets)..."),
-				FText::FromString(PlatName),
-				FText::AsNumber(FilteredAssets.Num())));
-		if (!IsRunningCommandlet())
+		// --- Stage 2: Single-Pass Load & Multi-Platform Evaluation ---
+		UObject* LoadedObj = Asset.GetAsset();
+		if (!bWasAlreadyLoaded && LoadedObj)
 		{
-			SlowTask.MakeDialog(/*bShowCancelButton=*/true);
+			++NewlyLoadedSinceLastGC;
+		}
+		if (!LoadedObj)
+		{
+			continue;
+		}
+		OutReport.DirectLoadedAssetCount++;
+
+		TSharedPtr<FWcwCachedTextureSourceScan> SharedTextureSourceCache;
+		if (ItemType == EWcwRadarAssetType::Texture2D)
+		{
+			SharedTextureSourceCache = MakeShared<FWcwCachedTextureSourceScan>();
 		}
 
-		int32 NewlyLoadedSinceLastGC = 0;
-		constexpr int32 TransientLoadGCBatchSize = 400;
-
-		for (const FAssetData& Asset : FilteredAssets)
+		TSharedPtr<FWcwResolvedMaterialSpec> CachedMaterialSpec;
+		if (const UMaterial* MaterialObj = Cast<UMaterial>(LoadedObj))
 		{
-			if (!IsRunningCommandlet() && SlowTask.ShouldCancel())
-			{
-				break;
-			}
-			SlowTask.EnterProgressFrame(1.0f);
-
-			const bool bWasAlreadyLoaded = Asset.IsAssetLoaded();
-			UObject* LoadedObj = Asset.GetAsset();
-			if (!bWasAlreadyLoaded && LoadedObj)
-			{
-				++NewlyLoadedSinceLastGC;
-			}
-			if (!LoadedObj)
+			CachedMaterialSpec = FWcwMaterialSpecResolver::ResolveMaterial(MaterialObj);
+			if (!CachedMaterialSpec.IsValid())
 			{
 				continue;
 			}
+			UniqueScannedMaterials.Add(Asset.PackageName);
+		}
+
+		bool bResolvedAtLeastOnePlatform = false;
+
+		for (const int32 PlatIdx : WorkItem.ActivePlatformIndices)
+		{
+			const ITargetPlatform* Platform = ResolvedPlatforms[PlatIdx];
+			if (!Platform)
+			{
+				continue;
+			}
+			const FString PlatName = Platform->PlatformName();
 
 			FWcwRadarAssetContext AssetCtx;
 			AssetCtx.AssetData = Asset;
 			AssetCtx.LoadedAsset = LoadedObj;
 			AssetCtx.TargetPlatform = Platform;
 			AssetCtx.PlatformName = PlatName;
+			AssetCtx.TextureSourceCache = SharedTextureSourceCache;
 
 			if (const UTexture2D* Tex2D = Cast<UTexture2D>(LoadedObj))
 			{
@@ -577,10 +747,8 @@ bool FWcwCookRadarEngine::RunAudit(const FWcwRadarRunOptions& Options, FWcwRadar
 					continue;
 				}
 				UniqueScannedTextures.Add(Asset.PackageName);
-				{
-					int64& MaxCur = AssetMaxBytesMap.FindOrAdd(Asset.PackageName.ToString());
-					MaxCur = FMath::Max(MaxCur, AssetCtx.TextureSpec->EstimatedActualBytes);
-				}
+				int64& MaxCur = AssetMaxBytesMap.FindOrAdd(Asset.PackageName.ToString());
+				MaxCur = FMath::Max(MaxCur, AssetCtx.TextureSpec->EstimatedActualBytes);
 			}
 			else if (const UStaticMesh* StaticMesh = Cast<UStaticMesh>(LoadedObj))
 			{
@@ -602,22 +770,17 @@ bool FWcwCookRadarEngine::RunAudit(const FWcwRadarRunOptions& Options, FWcwRadar
 				}
 				UniqueScannedSkeletalMeshes.Add(Asset.PackageName);
 			}
-			else if (const UMaterial* Material = Cast<UMaterial>(LoadedObj))
+			else if (Cast<UMaterial>(LoadedObj) != nullptr)
 			{
 				AssetCtx.AssetType = EWcwRadarAssetType::Material;
-				AssetCtx.MaterialSpec = FWcwMaterialSpecResolver::ResolveMaterial(Material);
-				if (!AssetCtx.MaterialSpec.IsValid())
-				{
-					continue;
-				}
-				UniqueScannedMaterials.Add(Asset.PackageName);
+				AssetCtx.MaterialSpec = CachedMaterialSpec;
 			}
 			else
 			{
 				continue;
 			}
 
-			UniqueScannedPackages.Add(Asset.PackageName);
+			bResolvedAtLeastOnePlatform = true;
 
 			for (const FWcwCookRadarRule& Rule : EffectiveRules)
 			{
@@ -673,18 +836,23 @@ bool FWcwCookRadarEngine::RunAudit(const FWcwRadarRunOptions& Options, FWcwRadar
 					OutReport.RuleStats[*StatIdxPtr].FindingCount += (OutReport.Findings.Num() - BeforeCount);
 				}
 			}
-
-			if (NewlyLoadedSinceLastGC >= TransientLoadGCBatchSize)
-			{
-				CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
-				NewlyLoadedSinceLastGC = 0;
-			}
 		}
 
-		if (NewlyLoadedSinceLastGC > 0 && IsRunningCommandlet())
+		if (bResolvedAtLeastOnePlatform)
+		{
+			UniqueScannedPackages.Add(Asset.PackageName);
+		}
+
+		if (NewlyLoadedSinceLastGC >= TransientLoadGCBatchSize)
 		{
 			CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
+			NewlyLoadedSinceLastGC = 0;
 		}
+	}
+
+	if (NewlyLoadedSinceLastGC > 0 && IsRunningCommandlet())
+	{
+		CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
 	}
 
 	// Coalesce identical findings across multiple audited platforms (Texture2D / StaticMesh / SkeletalMesh / Material)

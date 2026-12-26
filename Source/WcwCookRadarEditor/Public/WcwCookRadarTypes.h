@@ -11,6 +11,8 @@
 
 class ITargetPlatform;
 
+#define WCW_COOK_RADAR_VERSION_TEXT TEXT("0.5.4")
+
 DECLARE_LOG_CATEGORY_EXTERN(LogWcwCookRadar, Log, All);
 
 UENUM(BlueprintType)
@@ -302,6 +304,21 @@ struct WCWCOOKRADAREDITOR_API FWcwResolvedMaterialSpec
 	int32 CalledMaterialFunctionCount = 0;
 };
 
+struct WCWCOOKRADAREDITOR_API FWcwCachedTextureSourceScan
+{
+	bool bVarianceEvaluated = false;
+	bool bVarianceValid = false;
+	bool bIsFlatNormalMap = false;
+	bool bIsConstantColorTexture = false;
+	uint8 ColorMaxChannelSpread = 255;
+
+	int32 CachedAlphaThreshold = -1;
+	bool bAlphaValid = false;
+	uint8 MinAlpha = 0;
+	uint8 MaxAlpha = 255;
+	double NearOpaqueRatio = 0.0;
+};
+
 struct WCWCOOKRADAREDITOR_API FWcwRadarAssetContext
 {
 	EWcwRadarAssetType AssetType = EWcwRadarAssetType::Texture2D;
@@ -314,6 +331,7 @@ struct WCWCOOKRADAREDITOR_API FWcwRadarAssetContext
 	TSharedPtr<FWcwResolvedStaticMeshSpec> StaticMeshSpec;
 	TSharedPtr<FWcwResolvedSkeletalMeshSpec> SkeletalMeshSpec;
 	TSharedPtr<FWcwResolvedMaterialSpec> MaterialSpec;
+	TSharedPtr<FWcwCachedTextureSourceScan> TextureSourceCache;
 
 	FString GetPackagePathString() const
 	{
@@ -474,7 +492,15 @@ struct WCWCOOKRADAREDITOR_API FWcwRadarAuditReport
 
 	UPROPERTY()
 	int32 ScannedSkeletalMeshCount = 0;
+
+	UPROPERTY()
 	int32 ScannedMaterialCount = 0;
+
+	UPROPERTY()
+	int32 DirectLoadedAssetCount = 0;
+
+	UPROPERTY()
+	int32 ZeroLoadPrunedAssetCount = 0;
 
 	UPROPERTY()
 	int32 ErrorCount = 0;

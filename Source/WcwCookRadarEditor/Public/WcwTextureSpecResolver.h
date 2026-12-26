@@ -17,8 +17,30 @@ public:
 		const ITargetPlatform* TargetPlatform);
 
 	/**
+	 * Zero-Load conservative texture byte estimator from FAssetData::TagsAndValues + DeviceProfiles UTextureLODSettings.
+	 * Used only for Folder Size Tree aggregation when a Texture2D is pruned by Stage-1 rule selectors.
+	 * Returns false if any required tag (Dimensions / LODGroup / CompressionSettings) is missing so caller can load.
+	 */
+	static bool TryEstimateBytesFromAssetData(
+		const FAssetData& AssetData,
+		const ITargetPlatform* TargetPlatform,
+		int64& OutEstimatedBytes);
+
+	static bool TryParseTextureGroupTag(const FAssetData& AssetData, TextureGroup& OutGroup);
+	static bool TryParseCompressionSettingsTag(const FAssetData& AssetData, TextureCompressionSettings& OutSettings);
+	static bool TryParseDimensionsTag(const FAssetData& AssetData, int32& OutSizeX, int32& OutSizeY);
+
+	/**
+	 * Lazily evaluates Mip0 flat-normal / constant-color variance at most once per texture across platforms.
+	 */
+	static void EnsureSourceContentVariance(
+		const UTexture* Texture,
+		FWcwResolvedTextureSpec& InOutSpec,
+		FWcwCachedTextureSourceScan* SharedCache = nullptr);
+
+	/**
 	 * Safely inspects single-block 2D TSF_BGRA8 source Mip0 alpha values without modifying the asset.
-	 * Returns true if Mip0 alpha was inspected, outputting MinAlpha, MaxAlpha, and ratio of pixels >= NearOpaqueThreshold.
+	 * Reuses SharedCache across platforms when NearOpaqueThreshold matches.
 	 */
 	static bool InspectSourceAlphaStats(
 		const UTexture* Texture,
@@ -26,7 +48,8 @@ public:
 		uint8& OutMinAlpha,
 		uint8& OutMaxAlpha,
 		double& OutNearOpaqueRatio,
-		int32 MaxDimensionToInspect = 4096);
+		int32 MaxDimensionToInspect = 4096,
+		FWcwCachedTextureSourceScan* SharedCache = nullptr);
 
 	static bool InspectSourceContentVariance(
 		const UTexture* Texture,

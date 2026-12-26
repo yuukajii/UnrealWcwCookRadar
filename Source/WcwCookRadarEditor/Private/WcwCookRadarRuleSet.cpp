@@ -16,7 +16,6 @@
 #include "UObject/UnrealType.h"
 #include "WcwCookRadarEngine.h"
 #include "WcwCookRadarLocale.h"
-#include "WcwCookRadarLocale.h"
 #include "WcwCookRadarReporter.h"
 #include "WcwCookRadarSettings.h"
 #include "WcwTextureSpecResolver.h"
@@ -50,6 +49,240 @@ namespace WcwRuleSetInternal
 		default:                         return TEXT("Warn");
 		}
 	}
+}
+
+static bool MatchAssetNamePattern(const FString& AssetName, EWcwNameMatchMode Mode, const FString& PatternText)
+{
+	if (Mode == EWcwNameMatchMode::Any || PatternText.IsEmpty())
+	{
+		return true;
+	}
+	switch (Mode)
+	{
+	case EWcwNameMatchMode::StartsWith:
+		return AssetName.StartsWith(PatternText, ESearchCase::IgnoreCase);
+	case EWcwNameMatchMode::EndsWith:
+		return AssetName.EndsWith(PatternText, ESearchCase::IgnoreCase);
+	case EWcwNameMatchMode::Contains:
+		return AssetName.Contains(PatternText, ESearchCase::IgnoreCase);
+	case EWcwNameMatchMode::Regex:
+	{
+		static TMap<FString, TSharedPtr<FRegexPattern>> GCompiledRegexCache;
+		TSharedPtr<FRegexPattern>& Cached = GCompiledRegexCache.FindOrAdd(PatternText);
+		if (!Cached.IsValid())
+		{
+			Cached = MakeShared<FRegexPattern>(PatternText);
+		}
+		FRegexMatcher Matcher(*Cached, AssetName);
+		return Matcher.FindNext();
+	}
+	default:
+		return true;
+	}
+}
+
+static bool MatchFolderFilterList(const FString& PkgPathWithSlash, const TArray<FDirectoryPath>& IncludeDirs, const TArray<FDirectoryPath>& ExcludeDirs)
+{
+	for (const FDirectoryPath& ExDir : ExcludeDirs)
+	{
+		const FString Prefix = WcwRuleSetInternal::NormalizeFolderPrefix(ExDir.Path);
+		if (!Prefix.IsEmpty() && PkgPathWithSlash.StartsWith(Prefix, ESearchCase::IgnoreCase))
+		{
+			return false;
+		}
+	}
+
+	if (IncludeDirs.Num() > 0)
+	{
+		bool bMatchedInclude = false;
+		int32 ValidIncludeCount = 0;
+		for (const FDirectoryPath& IncDir : IncludeDirs)
+		{
+			const FString Prefix = WcwRuleSetInternal::NormalizeFolderPrefix(IncDir.Path);
+			if (!Prefix.IsEmpty())
+			{
+				++ValidIncludeCount;
+				if (PkgPathWithSlash.StartsWith(Prefix, ESearchCase::IgnoreCase))
+				{
+					bMatchedInclude = true;
+					break;
+				}
+			}
+		}
+		if (ValidIncludeCount > 0 && !bMatchedInclude)
+		{
+			return false;
+		}
+	}
+
+	return true;
+}
+
+bool FWcwCookRadarRule::MayMatchPreLoad(
+	const FAssetData& AssetData,
+	EWcwRadarAssetType AssetType,
+	const FString& PlatformName,
+	bool bAllowTagPruning) const
+{
+	if (!bEnabled || TargetAssetType != AssetType)
+	{
+		return false;
+	}
+
+	if (TargetPlatforms.Num() > 0)
+	{
+		bool bPlatMatched = false;
+		for (const FString& Plat : TargetPlatforms)
+		{
+			if (Plat.Equals(PlatformName, ESearchCase::IgnoreCase))
+			{
+				bPlatMatched = true;
+				break;
+			}
+		}
+		if (!bPlatMatched)
+		{
+			return false;
+		}
+	}
+
+	const FString PkgPathWithSlash = WcwRuleSetInternal::NormalizeFolderPrefix(AssetData.PackagePath.ToString());
+	if (!MatchFolderFilterList(PkgPathWithSlash, IncludeFolders, ExcludeFolders))
+	{
+		return false;
+	}
+
+	const FString AssetName = AssetData.AssetName.ToString();
+	if (!MatchAssetNamePattern(AssetName, NameMatchMode, NamePattern))
+	{
+		return false;
+	}
+
+	// Evaluate legacy / advanced selectors that only need path/name/platform or conservative AssetRegistry tags
+	for (const TInstancedStruct<FWcwRadarSelectorBase>& SelStruct : Selectors)
+	{
+		if (const FWcwRadarSelector_FolderAndName* FolderSel = SelStruct.GetPtr<FWcwRadarSelector_FolderAndName>())
+		{
+			if (!MatchFolderFilterList(PkgPathWithSlash, FolderSel->IncludeFolders, FolderSel->ExcludeFolders))
+			{
+				return false;
+			}
+			if (!MatchAssetNamePattern(AssetName, FolderSel->NameMatchMode, FolderSel->NamePattern))
+			{
+				return false;
+			}
+		}
+		else if (const FWcwRadarSelector_TextureAndPlatform* TexSel = SelStruct.GetPtr<FWcwRadarSelector_TextureAndPlatform>())
+		{
+			if (TexSel->TargetPlatforms.Num() > 0)
+			{
+				bool bPlatOk = false;
+				for (const FString& P : TexSel->TargetPlatforms)
+				{
+					if (P.Equals(PlatformName, ESearchCase::IgnoreCase))
+					{
+						bPlatOk = true;
+						break;
+					}
+				}
+				if (!bPlatOk)
+				{
+					return false;
+				}
+			}
+
+			if (bAllowTagPruning && AssetType == EWcwRadarAssetType::Texture2D)
+			{
+				TextureGroup TagGroup = TEXTUREGROUP_World;
+				if (TexSel->AllowedLODGroups.Num() > 0 &&
+					FWcwTextureSpecResolver::TryParseTextureGroupTag(AssetData, TagGroup) &&
+					!TexSel->AllowedLODGroups.Contains(TagGroup))
+				{
+					return false;
+				}
+
+				TextureCompressionSettings TagComp = TC_Default;
+				if (TexSel->AllowedCompressionSettings.Num() > 0 &&
+					FWcwTextureSpecResolver::TryParseCompressionSettingsTag(AssetData, TagComp) &&
+					!TexSel->AllowedCompressionSettings.Contains(TagComp))
+				{
+					return false;
+				}
+
+				const int32 MinPixels = WcwCookRadarUtils::ResolutionLimitToInt(TexSel->MinSourceDimension);
+				int32 DimX = 0, DimY = 0;
+				if (MinPixels > 0 &&
+					FWcwTextureSpecResolver::TryParseDimensionsTag(AssetData, DimX, DimY) &&
+					FMath::Max(DimX, DimY) < MinPixels)
+				{
+					return false;
+				}
+			}
+		}
+	}
+
+	// Conservative Stage-1 AssetRegistry tag checks (ONLY on unloaded disk assets; missing/ambiguous tags fall through to Stage 2)
+	if (bAllowTagPruning)
+	{
+		if (AssetType == EWcwRadarAssetType::Texture2D)
+		{
+			TextureGroup TagGroup = TEXTUREGROUP_World;
+			if (TargetTextureGroups.Num() > 0 &&
+				FWcwTextureSpecResolver::TryParseTextureGroupTag(AssetData, TagGroup) &&
+				!TargetTextureGroups.Contains(TagGroup))
+			{
+				return false;
+			}
+
+			TextureCompressionSettings TagComp = TC_Default;
+			if (TargetCompressionSettings.Num() > 0 &&
+				FWcwTextureSpecResolver::TryParseCompressionSettingsTag(AssetData, TagComp) &&
+				!TargetCompressionSettings.Contains(TagComp))
+			{
+				return false;
+			}
+		}
+		else if (AssetType == EWcwRadarAssetType::StaticMesh)
+		{
+			if (TargetStaticMeshLODGroups.Num() > 0)
+			{
+				FString GroupTag;
+				if (AssetData.GetTagValue(FName(TEXT("LODGroup")), GroupTag))
+				{
+					GroupTag.TrimStartAndEndInline();
+					if (!GroupTag.IsEmpty() && !TargetStaticMeshLODGroups.Contains(FName(*GroupTag)))
+					{
+						return false;
+					}
+				}
+			}
+
+			if (NaniteFilter != EWcwNaniteFilterMode::Any)
+			{
+				FString NaniteTag;
+				if (AssetData.GetTagValue(FName(TEXT("NaniteEnabled")), NaniteTag))
+				{
+					NaniteTag.TrimStartAndEndInline();
+					if (NaniteTag.Equals(TEXT("True"), ESearchCase::IgnoreCase))
+					{
+						if (NaniteFilter == EWcwNaniteFilterMode::NonNaniteOnly)
+						{
+							return false;
+						}
+					}
+					else if (NaniteTag.Equals(TEXT("False"), ESearchCase::IgnoreCase))
+					{
+						if (NaniteFilter == EWcwNaniteFilterMode::NaniteEnabledOnly)
+						{
+							return false;
+						}
+					}
+				}
+			}
+		}
+	}
+
+	return true;
 }
 
 bool FWcwCookRadarRule::MatchesAsset(const FWcwRadarAssetContext& Context) const

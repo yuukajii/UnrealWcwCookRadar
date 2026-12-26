@@ -6,18 +6,13 @@
 #include "ContentBrowserModule.h"
 #include "Framework/MultiBox/MultiBoxBuilder.h"
 #include "HAL/IConsoleManager.h"
-#include "Async/Async.h"
 #include "HAL/PlatformProcess.h"
-#include "HttpPath.h"
-#include "HttpServerModule.h"
-#include "HttpServerRequest.h"
-#include "HttpServerResponse.h"
-#include "IHttpRouter.h"
 #include "ISettingsModule.h"
 #include "MessageLogModule.h"
 #include "Misc/Paths.h"
 #include "ToolMenus.h"
 #include "WcwCookRadarEngine.h"
+#include "WcwCookRadarHttpBridge.h"
 #include "WcwCookRadarReporter.h"
 #include "WcwCookRadarRuleSet.h"
 #include "WcwCookRadarSettings.h"
@@ -96,98 +91,14 @@ static FAutoConsoleCommand GCmdWcwCookRadarLoadLatest(
 			/*bOpenMessageLogWindow=*/true);
 	}));
 
-namespace WcwCookRadarHttpBridge
-{
-	static constexpr uint32 BridgePort = 38420;
-	static TSharedPtr<IHttpRouter> Router;
-	static FHttpRouteHandle OpenRouteHandle;
-	static FHttpRouteHandle PingRouteHandle;
-
-	static void ApplyCorsHeaders(FHttpServerResponse& Resp)
-	{
-		Resp.Headers.Add(TEXT("Access-Control-Allow-Origin"), { TEXT("*") });
-		Resp.Headers.Add(TEXT("Access-Control-Allow-Methods"), { TEXT("GET, OPTIONS") });
-		Resp.Headers.Add(TEXT("Access-Control-Allow-Headers"), { TEXT("*") });
-		Resp.Headers.Add(TEXT("Access-Control-Allow-Private-Network"), { TEXT("true") });
-	}
-
-	static void Start()
-	{
-		FHttpServerModule& HttpModule = FHttpServerModule::Get();
-		Router = HttpModule.GetHttpRouter(BridgePort);
-		if (!Router.IsValid())
-		{
-			return;
-		}
-
-		OpenRouteHandle = Router->BindRoute(
-			FHttpPath(TEXT("/open")),
-			EHttpServerRequestVerbs::VERB_GET | EHttpServerRequestVerbs::VERB_OPTIONS,
-			FHttpRequestHandler::CreateLambda([](const FHttpServerRequest& Request, const FHttpResultCallback& OnComplete) -> bool
-			{
-				if (Request.Verb == EHttpServerRequestVerbs::VERB_OPTIONS)
-				{
-					TUniquePtr<FHttpServerResponse> Resp = FHttpServerResponse::Create(TEXT(""), TEXT("text/plain"));
-					ApplyCorsHeaders(*Resp);
-					OnComplete(MoveTemp(Resp));
-					return true;
-				}
-
-				const FString* AssetParam = Request.QueryParams.Find(TEXT("asset"));
-				const FString AssetPath = AssetParam ? *AssetParam : FString();
-				if (!AssetPath.IsEmpty())
-				{
-					AsyncTask(ENamedThreads::GameThread, [AssetPath]()
-					{
-						FWcwCookRadarReporter::JumpToAssetInEditor(AssetPath, /*bOpenAssetEditor=*/true);
-					});
-				}
-
-				TUniquePtr<FHttpServerResponse> Resp = FHttpServerResponse::Create(
-					AssetPath.IsEmpty() ? TEXT("{\"ok\":false}") : TEXT("{\"ok\":true}"),
-					TEXT("application/json"));
-				ApplyCorsHeaders(*Resp);
-				OnComplete(MoveTemp(Resp));
-				return true;
-			}));
-
-		PingRouteHandle = Router->BindRoute(
-			FHttpPath(TEXT("/ping")),
-			EHttpServerRequestVerbs::VERB_GET | EHttpServerRequestVerbs::VERB_OPTIONS,
-			FHttpRequestHandler::CreateLambda([](const FHttpServerRequest& Request, const FHttpResultCallback& OnComplete) -> bool
-			{
-				TUniquePtr<FHttpServerResponse> Resp = FHttpServerResponse::Create(
-					TEXT("{\"ok\":true,\"plugin\":\"WcwCookRadar\"}"),
-					TEXT("application/json"));
-				ApplyCorsHeaders(*Resp);
-				OnComplete(MoveTemp(Resp));
-				return true;
-			}));
-
-		HttpModule.StartAllListeners();
-	}
-
-	static void Stop()
-	{
-		if (Router.IsValid())
-		{
-			if (OpenRouteHandle.IsValid()) { Router->UnbindRoute(OpenRouteHandle); }
-			if (PingRouteHandle.IsValid()) { Router->UnbindRoute(PingRouteHandle); }
-		}
-		OpenRouteHandle.Reset();
-		PingRouteHandle.Reset();
-		Router.Reset();
-	}
-}
-
 void FWcwCookRadarEditorModule::StartLocalHttpBridge()
 {
-	WcwCookRadarHttpBridge::Start();
+	FWcwCookRadarHttpBridge::Start();
 }
 
 void FWcwCookRadarEditorModule::StopLocalHttpBridge()
 {
-	WcwCookRadarHttpBridge::Stop();
+	FWcwCookRadarHttpBridge::Stop();
 }
 
 void FWcwCookRadarEditorModule::StartupModule()
@@ -244,7 +155,7 @@ void FWcwCookRadarEditorModule::RegisterAssetContextMenuFor(const TCHAR* MenuNam
 			InSection.AddMenuEntry(
 				TEXT("WcwInspectCookedSpec"),
 				LOCTEXT("WcwInspectCookedSpecLabel", "WCW Cook Radar: Inspect Cooked Spec (All Platforms)"),
-				LOCTEXT("WcwInspectCookedSpecTip", "Displays resolved Cooked Spec (Format/Mips/VRAM or MinLOD/Triangles/Nanite/Collision) across all platforms in Message Log."),
+				LOCTEXT("WcwInspectCookedSpecTip", "Displays resolved Cooked Spec (Format/Mips/VRAM, MinLOD/Triangles/Nanite/Collision, or Material MPC/Sampler counts) across all platforms in Message Log."),
 				FSlateIcon(),
 				FUIAction(FExecuteAction::CreateLambda([SelectedAssets]()
 				{
@@ -254,7 +165,7 @@ void FWcwCookRadarEditorModule::RegisterAssetContextMenuFor(const TCHAR* MenuNam
 			InSection.AddMenuEntry(
 				TEXT("WcwAuditSelectedAssets"),
 				LOCTEXT("WcwAuditSelectedAssetsLabel", "WCW Cook Radar: Audit Selected Asset(s)"),
-				LOCTEXT("WcwAuditSelectedAssetsTip", "Audits selected Texture/Mesh asset(s) against ActiveRuleSet and shows clickable results in Message Log."),
+				LOCTEXT("WcwAuditSelectedAssetsTip", "Audits selected Texture/Mesh/Material asset(s) against ActiveRuleSet and shows clickable results in Message Log."),
 				FSlateIcon(),
 				FUIAction(FExecuteAction::CreateLambda([SelectedAssets]()
 				{
@@ -284,7 +195,7 @@ void FWcwCookRadarEditorModule::RegisterMenus()
 		Section.AddSubMenu(
 			TEXT("WcwCookRadarSubMenu"),
 			LOCTEXT("WcwCookRadarMenuTitle", "WCW Cook Radar"),
-			LOCTEXT("WcwCookRadarMenuTooltip", "1-click setup, cook-time Texture/Mesh spec auditing, and clickable issue navigation."),
+			LOCTEXT("WcwCookRadarMenuTooltip", "1-click setup, cook-time Texture/Mesh/Material spec auditing, and clickable issue navigation."),
 			FNewToolMenuDelegate::CreateLambda([](UToolMenu* SubMenu)
 			{
 				FToolMenuSection& SetupSec = SubMenu->AddSection(TEXT("Onboarding"), LOCTEXT("RadarOnboarding", "Quick Setup & Rules"));
@@ -292,7 +203,7 @@ void FWcwCookRadarEditorModule::RegisterMenus()
 				SetupSec.AddMenuEntry(
 					TEXT("QuickSetupDefaultRuleSet"),
 					LOCTEXT("QuickSetupLabel", "Quick Setup: Create & Register Default RuleSet"),
-					LOCTEXT("QuickSetupTip", "Creates /Game/WcwCookRadar/DA_WcwCookRadar_DefaultRules with 5 starter Texture/Mesh rules, registers it in Project Settings, and opens it."),
+					LOCTEXT("QuickSetupTip", "Creates /Game/WcwCookRadar/DA_WcwCookRadar_DefaultRules with 6 starter Texture/Mesh/Material rules, registers it in Project Settings, and opens it."),
 					FSlateIcon(),
 					FUIAction(FExecuteAction::CreateLambda([]()
 					{
@@ -323,7 +234,7 @@ void FWcwCookRadarEditorModule::RegisterMenus()
 				SubSec.AddMenuEntry(
 					TEXT("RunActiveAudit"),
 					LOCTEXT("RunActiveAuditLabel", "Run Audit Now (Active RuleSet)"),
-					LOCTEXT("RunActiveAuditTip", "Evaluates ActiveRuleSet across Texture2D, StaticMesh, and SkeletalMesh assets and opens clickable findings."),
+					LOCTEXT("RunActiveAuditTip", "Evaluates ActiveRuleSet across Texture2D, StaticMesh, SkeletalMesh, and Material assets and opens clickable findings."),
 					FSlateIcon(),
 					FUIAction(FExecuteAction::CreateLambda([]()
 					{
@@ -392,6 +303,7 @@ void FWcwCookRadarEditorModule::RegisterMenus()
 	RegisterAssetContextMenuFor(TEXT("ContentBrowser.AssetContextMenu.Texture"));
 	RegisterAssetContextMenuFor(TEXT("ContentBrowser.AssetContextMenu.StaticMesh"));
 	RegisterAssetContextMenuFor(TEXT("ContentBrowser.AssetContextMenu.SkeletalMesh"));
+	RegisterAssetContextMenuFor(TEXT("ContentBrowser.AssetContextMenu.Material"));
 }
 
 void FWcwCookRadarEditorModule::RegisterContentBrowserFolderExtender()
@@ -412,7 +324,7 @@ void FWcwCookRadarEditorModule::RegisterContentBrowserFolderExtender()
 				{
 					MenuBuilder.AddMenuEntry(
 						LOCTEXT("WcwAuditFolderLabel", "WCW Cook Radar: Audit Folder"),
-						LOCTEXT("WcwAuditFolderTip", "Audits Texture2D, StaticMesh, and SkeletalMesh assets under the selected folder(s) using ActiveRuleSet."),
+						LOCTEXT("WcwAuditFolderTip", "Audits Texture2D, StaticMesh, SkeletalMesh, and Material assets under the selected folder(s) using ActiveRuleSet."),
 						FSlateIcon(),
 						FUIAction(FExecuteAction::CreateLambda([SelectedPaths]()
 						{

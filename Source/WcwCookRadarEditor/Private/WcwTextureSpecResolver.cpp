@@ -278,17 +278,8 @@ TSharedPtr<FWcwResolvedTextureSpec> FWcwTextureSpecResolver::Resolve(
 		Spec->bAutoDXTDroppedOpaqueAlpha = true;
 	}
 
-	{
-		bool bFlatNormal = false;
-		bool bConstColor = false;
-		uint8 MaxSpread = 255;
-		if (InspectSourceContentVariance(Texture, bFlatNormal, bConstColor, MaxSpread))
-		{
-			Spec->bIsFlatNormalMap = bFlatNormal;
-			Spec->bIsConstantColorTexture = bConstColor;
-			Spec->ColorMaxChannelSpread = MaxSpread;
-		}
-	}
+	// Note: Mip0 BulkData pixel variance (InspectSourceContentVariance) is evaluated lazily via EnsureSourceContentVariance()
+	// only when FWcwRadarEval_TextureFlatOrConstant is active on a matched rule.
 
 	Spec->PaddedBaseSizeX = Spec->SourceSizeX;
 	Spec->PaddedBaseSizeY = Spec->SourceSizeY;
@@ -498,11 +489,23 @@ bool FWcwTextureSpecResolver::InspectSourceAlphaStats(
 	uint8& OutMinAlpha,
 	uint8& OutMaxAlpha,
 	double& OutNearOpaqueRatio,
-	int32 MaxDimensionToInspect)
+	int32 MaxDimensionToInspect,
+	FWcwCachedTextureSourceScan* SharedCache)
 {
 	OutMinAlpha = 0;
 	OutMaxAlpha = 255;
 	OutNearOpaqueRatio = 0.0;
+
+	if (SharedCache && SharedCache->CachedAlphaThreshold == (int32)NearOpaqueThreshold)
+	{
+		if (SharedCache->bAlphaValid)
+		{
+			OutMinAlpha = SharedCache->MinAlpha;
+			OutMaxAlpha = SharedCache->MaxAlpha;
+			OutNearOpaqueRatio = SharedCache->NearOpaqueRatio;
+		}
+		return SharedCache->bAlphaValid;
+	}
 
 	if (!Texture || !Texture->Source.IsValid())
 	{
@@ -557,6 +560,14 @@ bool FWcwTextureSpecResolver::InspectSourceAlphaStats(
 	OutMinAlpha = MinA;
 	OutMaxAlpha = MaxA;
 	OutNearOpaqueRatio = (double)NearOpaqueCount / (double)TotalPixels;
+	if (SharedCache)
+	{
+		SharedCache->CachedAlphaThreshold = (int32)NearOpaqueThreshold;
+		SharedCache->bAlphaValid = true;
+		SharedCache->MinAlpha = OutMinAlpha;
+		SharedCache->MaxAlpha = OutMaxAlpha;
+		SharedCache->NearOpaqueRatio = OutNearOpaqueRatio;
+	}
 	return true;
 }
 
@@ -811,4 +822,232 @@ int64 FWcwTextureSpecResolver::EstimateTextureBytes(int32 SizeX, int32 SizeY, in
 	}
 
 	return TotalBytes;
+}
+
+static bool FindAssetTagString(const FAssetData& AssetData, FName TagName, FString& OutValue)
+{
+	if (AssetData.GetTagValue(TagName, OutValue) && !OutValue.IsEmpty())
+	{
+		OutValue.TrimStartAndEndInline();
+		return !OutValue.IsEmpty();
+	}
+	return false;
+}
+
+static bool TryResolveEnumTagValue(const UEnum* EnumPtr, const FString& RawTag, int64& OutValue)
+{
+	if (!EnumPtr || RawTag.IsEmpty())
+	{
+		return false;
+	}
+	int64 Val = EnumPtr->GetValueByNameString(RawTag);
+	if (Val != INDEX_NONE)
+	{
+		OutValue = Val;
+		return true;
+	}
+	int32 ColonIdx = INDEX_NONE;
+	if (RawTag.FindLastChar(TEXT(':'), ColonIdx) && (ColonIdx + 1) < RawTag.Len())
+	{
+		const FString ShortToken = RawTag.Mid(ColonIdx + 1);
+		Val = EnumPtr->GetValueByNameString(ShortToken);
+		if (Val != INDEX_NONE)
+		{
+			OutValue = Val;
+			return true;
+		}
+	}
+	return false;
+}
+
+bool FWcwTextureSpecResolver::TryParseTextureGroupTag(const FAssetData& AssetData, TextureGroup& OutGroup)
+{
+	FString Raw;
+	if (!FindAssetTagString(AssetData, TEXT("LODGroup"), Raw))
+	{
+		return false;
+	}
+	int64 Val = INDEX_NONE;
+	if (TryResolveEnumTagValue(StaticEnum<TextureGroup>(), Raw, Val) && Val >= 0 && Val < TEXTUREGROUP_MAX)
+	{
+		OutGroup = (TextureGroup)Val;
+		return true;
+	}
+	return false;
+}
+
+bool FWcwTextureSpecResolver::TryParseCompressionSettingsTag(const FAssetData& AssetData, TextureCompressionSettings& OutSettings)
+{
+	FString Raw;
+	if (!FindAssetTagString(AssetData, TEXT("CompressionSettings"), Raw))
+	{
+		return false;
+	}
+	int64 Val = INDEX_NONE;
+	if (TryResolveEnumTagValue(StaticEnum<TextureCompressionSettings>(), Raw, Val) && Val >= 0 && Val < TC_MAX)
+	{
+		OutSettings = (TextureCompressionSettings)Val;
+		return true;
+	}
+	return false;
+}
+
+bool FWcwTextureSpecResolver::TryParseDimensionsTag(const FAssetData& AssetData, int32& OutSizeX, int32& OutSizeY)
+{
+	FString Raw;
+	if (!FindAssetTagString(AssetData, TEXT("Dimensions"), Raw))
+	{
+		return false;
+	}
+	TArray<FString> Parts;
+	Raw.ToLower().ParseIntoArray(Parts, TEXT("x"), /*InCullEmpty=*/true);
+	if (Parts.Num() >= 2)
+	{
+		Parts[0].TrimStartAndEndInline();
+		Parts[1].TrimStartAndEndInline();
+		const int32 X = FCString::Atoi(*Parts[0]);
+		const int32 Y = FCString::Atoi(*Parts[1]);
+		if (X > 0 && Y > 0)
+		{
+			OutSizeX = X;
+			OutSizeY = Y;
+			return true;
+		}
+	}
+	return false;
+}
+
+bool FWcwTextureSpecResolver::TryEstimateBytesFromAssetData(
+	const FAssetData& AssetData,
+	const ITargetPlatform* TargetPlatform,
+	int64& OutEstimatedBytes)
+{
+	OutEstimatedBytes = 0;
+
+	int32 SrcX = 0;
+	int32 SrcY = 0;
+	TextureGroup Group = TEXTUREGROUP_World;
+	TextureCompressionSettings Comp = TC_Default;
+	if (!TryParseDimensionsTag(AssetData, SrcX, SrcY) ||
+		!TryParseTextureGroupTag(AssetData, Group) ||
+		!TryParseCompressionSettingsTag(AssetData, Comp))
+	{
+		return false;
+	}
+
+	bool bHasAlpha = false;
+	FString AlphaTag;
+	if (FindAssetTagString(AssetData, TEXT("HasAlphaChannel"), AlphaTag))
+	{
+		bHasAlpha = AlphaTag.Equals(TEXT("True"), ESearchCase::IgnoreCase) || AlphaTag.Equals(TEXT("1"));
+	}
+
+	bool bVT = false;
+	FString VtTag;
+	if (FindAssetTagString(AssetData, TEXT("VirtualTextureStreaming"), VtTag))
+	{
+		bVT = VtTag.Equals(TEXT("True"), ESearchCase::IgnoreCase) || VtTag.Equals(TEXT("1"));
+	}
+
+	TextureMipGenSettings AssetMipGen = TMGS_FromTextureGroup;
+	FString MipTag;
+	if (FindAssetTagString(AssetData, TEXT("MipGenSettings"), MipTag))
+	{
+		int64 MipVal = INDEX_NONE;
+		if (TryResolveEnumTagValue(StaticEnum<TextureMipGenSettings>(), MipTag, MipVal) && MipVal >= 0 && MipVal < TMGS_MAX)
+		{
+			AssetMipGen = (TextureMipGenSettings)MipVal;
+		}
+	}
+
+	const UTextureLODSettings* LODSettings = WcwTextureResolverInternal::ResolvePlatformLODSettings(TargetPlatform);
+	const FTextureLODGroup* GroupEntry = LODSettings ? &LODSettings->GetTextureLODGroup(Group) : nullptr;
+
+	const TextureMipGenSettings EffectiveMipGen = (AssetMipGen == TMGS_FromTextureGroup)
+		? (GroupEntry ? (TextureMipGenSettings)GroupEntry->MipGenSettings : TMGS_SimpleAverage)
+		: AssetMipGen;
+
+	const float GroupDownscale = FMath::Clamp(GroupEntry ? (float)GroupEntry->Downscale : 1.0f, 1.0f, 8.0f);
+	const int32 GroupMaxLODSize = (GroupEntry && GroupEntry->MaxLODSize > 0) ? GroupEntry->MaxLODSize : 16384;
+	const int32 GroupLODBias = (GroupEntry) ? FMath::Max(0, GroupEntry->LODBias) : 0;
+
+	const bool bIsPow2 = FMath::IsPowerOfTwo(SrcX) && FMath::IsPowerOfTwo(SrcY);
+	const bool bForcedNoMipsNPOT = (EffectiveMipGen != TMGS_NoMipmaps) && !bIsPow2 && !bVT;
+	const bool bGeneratesMips = (EffectiveMipGen != TMGS_NoMipmaps) && !bForcedNoMipsNPOT && (SrcX > 1 || SrcY > 1);
+
+	int32 CookedX = SrcX;
+	int32 CookedY = SrcY;
+	int32 CookedMips = 1;
+
+	if (!bGeneratesMips)
+	{
+		const float AppliedDownscale = (!bVT && GroupDownscale > 1.0f + KINDA_SMALL_NUMBER) ? GroupDownscale : 1.0f;
+		CookedX = FMath::Max(1, FMath::FloorToInt((double)SrcX / (double)AppliedDownscale + 1e-4));
+		CookedY = FMath::Max(1, FMath::FloorToInt((double)SrcY / (double)AppliedDownscale + 1e-4));
+		while (GroupMaxLODSize > 0 && FMath::Max(CookedX, CookedY) > GroupMaxLODSize && (CookedX > 1 || CookedY > 1))
+		{
+			CookedX = FMath::Max(1, CookedX >> 1);
+			CookedY = FMath::Max(1, CookedY >> 1);
+		}
+		CookedMips = 1;
+	}
+	else
+	{
+		CookedX = FMath::Max(1, SrcX >> GroupLODBias);
+		CookedY = FMath::Max(1, SrcY >> GroupLODBias);
+		while (GroupMaxLODSize > 0 && FMath::Max(CookedX, CookedY) > GroupMaxLODSize && (CookedX > 1 || CookedY > 1))
+		{
+			CookedX = FMath::Max(1, CookedX >> 1);
+			CookedY = FMath::Max(1, CookedY >> 1);
+		}
+		CookedMips = (int32)FMath::FloorLog2((uint32)FMath::Max(CookedX, CookedY)) + 1;
+	}
+
+	const bool bPlatformASTC = WcwTextureResolverInternal::IsMobileASTCIniPlatform(TargetPlatform);
+	FName Fmt = WcwTextureResolverInternal::DeduceIdealCompressedFormat(Comp, bHasAlpha, bPlatformASTC);
+	const bool bMult4 = ((CookedX % 4) == 0) && ((CookedY % 4) == 0);
+	if (!bPlatformASTC && WcwTextureResolverInternal::DoesCompressionSettingIntendBlock4x4(Comp) && !bMult4)
+	{
+		Fmt = (Comp == TC_HDR_Compressed) ? FName(TEXT("RGBA16F")) : FName(TEXT("BGRA8"));
+	}
+
+	OutEstimatedBytes = EstimateTextureBytes(CookedX, CookedY, CookedMips, Fmt);
+	return true;
+}
+
+void FWcwTextureSpecResolver::EnsureSourceContentVariance(
+	const UTexture* Texture,
+	FWcwResolvedTextureSpec& InOutSpec,
+	FWcwCachedTextureSourceScan* SharedCache)
+{
+	if (SharedCache && SharedCache->bVarianceEvaluated)
+	{
+		if (SharedCache->bVarianceValid)
+		{
+			InOutSpec.bIsFlatNormalMap = SharedCache->bIsFlatNormalMap;
+			InOutSpec.bIsConstantColorTexture = SharedCache->bIsConstantColorTexture;
+			InOutSpec.ColorMaxChannelSpread = SharedCache->ColorMaxChannelSpread;
+		}
+		return;
+	}
+
+	bool bFlatNormal = false;
+	bool bConstColor = false;
+	uint8 MaxSpread = 255;
+	const bool bValid = InspectSourceContentVariance(Texture, bFlatNormal, bConstColor, MaxSpread);
+	if (bValid)
+	{
+		InOutSpec.bIsFlatNormalMap = bFlatNormal;
+		InOutSpec.bIsConstantColorTexture = bConstColor;
+		InOutSpec.ColorMaxChannelSpread = MaxSpread;
+	}
+
+	if (SharedCache)
+	{
+		SharedCache->bVarianceEvaluated = true;
+		SharedCache->bVarianceValid = bValid;
+		SharedCache->bIsFlatNormalMap = bFlatNormal;
+		SharedCache->bIsConstantColorTexture = bConstColor;
+		SharedCache->ColorMaxChannelSpread = MaxSpread;
+	}
 }

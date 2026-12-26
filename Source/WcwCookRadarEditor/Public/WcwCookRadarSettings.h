@@ -39,6 +39,14 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Targets")
 	bool bPreferCookedAssetRegistryWhenAvailable = true;
 
+	/**
+	 * 2-Stage Selective Load (Zero Accuracy Loss):
+	 * Stage 1 evaluates folder/name filters and conservative AssetRegistry tags on unloaded assets to skip
+	 * GetAsset() when no active rule can match, and loads matched assets at most once across all target platforms.
+	 */
+	UPROPERTY(Config, EditAnywhere, Category = "Performance")
+	bool bSelectiveLoadPruneUnmatchedAssets = true;
+
 	UPROPERTY(Config, EditAnywhere, Category = "Verification")
 	bool bWarnOnZeroMatchRules = true;
 

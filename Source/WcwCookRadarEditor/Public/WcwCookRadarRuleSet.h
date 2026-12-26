@@ -88,6 +88,7 @@ struct WCWCOOKRADAREDITOR_API FWcwCookRadarRule
 	UPROPERTY(EditAnywhere, Category = "03_Checks", meta = (ExcludeBaseStruct))
 	TArray<TInstancedStruct<FWcwRadarEvaluatorBase>> Evaluators;
 
+	bool MayMatchPreLoad(const FAssetData& AssetData, EWcwRadarAssetType AssetType, const FString& PlatformName, bool bAllowTagPruning) const;
 	bool MatchesAsset(const FWcwRadarAssetContext& Context) const;
 	void RebuildSummary();
 };

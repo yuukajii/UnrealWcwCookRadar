@@ -783,7 +783,7 @@ void FWcwRadarEval_TextureGroupAndAlpha::Evaluate(
 			uint8 MinA = 0;
 			uint8 MaxA = 255;
 			double NearOpaqueRatio = 0.0;
-			if (FWcwTextureSpecResolver::InspectSourceAlphaStats(TexObj, NearOpaqueAlphaThreshold, MinA, MaxA, NearOpaqueRatio))
+			if (FWcwTextureSpecResolver::InspectSourceAlphaStats(TexObj, NearOpaqueAlphaThreshold, MinA, MaxA, NearOpaqueRatio, 4096, Context.TextureSourceCache.Get()))
 			{
 				if (MinA == MaxA)
 				{
@@ -1416,12 +1416,17 @@ void FWcwRadarEval_TextureFlatOrConstant::Evaluate(
 		return;
 	}
 
-	const FWcwResolvedTextureSpec& Spec = *Context.TextureSpec;
-	const int32 MaxSourceDim = FMath::Max(Spec.SourceSizeX, Spec.SourceSizeY);
+	FWcwResolvedTextureSpec& MutableSpec = *Context.TextureSpec;
+	const int32 MaxSourceDim = FMath::Max(MutableSpec.SourceSizeX, MutableSpec.SourceSizeY);
 	if (MaxSourceDim < MinSourceSizeToFlag)
 	{
 		return;
 	}
+	FWcwTextureSpecResolver::EnsureSourceContentVariance(
+		Cast<UTexture>(Context.LoadedAsset),
+		MutableSpec,
+		Context.TextureSourceCache.Get());
+	const FWcwResolvedTextureSpec& Spec = MutableSpec;
 
 	const EWcwRadarSeverity EffectiveSeverity = ResolveSeverity(RuleDefaultSeverity);
 	const FString GroupLabel = FWcwTextureSpecResolver::GetTextureGroupDisplayName(Spec.LODGroup);

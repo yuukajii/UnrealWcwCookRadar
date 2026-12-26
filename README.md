@@ -2,24 +2,24 @@
 
 **Language / 言語**: **[English](#english) | [日本語](#日本語)**
 
-**Version**: `0.5.3 (Beta)` | **License**: MIT License | **Supported Unreal Engine**: UE 5.3 – 5.8+
+**Version**: `0.5.4 (Beta)` | **License**: MIT License | **Supported Unreal Engine**: UE 5.3 – 5.8+
 
 **Created by**: [WinterCrownWORKS](https://winter-crown-works.com)
 
 ## English
 
-> **Beta Release Notice (`v0.5.3` Beta)**
+> **Beta Release Notice (`v0.5.4` Beta)**
 >
-> This plugin is currently released as **`v0.5.3` Beta** (`"IsBetaVersion": true` in `WcwCookRadar.uplugin`). As production field testing is still ongoing, issues and feedback are welcome!
+> This plugin is currently released as **`v0.5.4` Beta** (`"IsBetaVersion": true` in `WcwCookRadar.uplugin`). As production field testing is still ongoing, issues and feedback are welcome!
 
 `WCW Cook Radar` is a pure-C++, zero-runtime-overhead Unreal Engine 5 (`UE 5.3–5.8+`) Editor and Commandlet plugin that audits discrepancies between **authored asset intent (Intent)** and **per-platform cooked reality (`ITargetPlatform` + `UDeviceProfile` + `MinLOD`)** across **`Texture2D`**, **`StaticMesh`**, **`SkeletalMesh`**, and **`Material`** assets.
 
-* **PDF Manual (English)**: [`Doc/WcwCookRadar_UserManual_v0.5.3_en.pdf`](Doc/WcwCookRadar_UserManual_v0.5.3_en.pdf)
-* **PDF Manual (Japanese)**: [`Doc/WcwCookRadar_UserManual_v0.5.3_ja.pdf`](Doc/WcwCookRadar_UserManual_v0.5.3_ja.pdf)
+* **PDF Manual (English)**: [`Doc/WcwCookRadar_UserManual_v0.5.4_en.pdf`](Doc/WcwCookRadar_UserManual_v0.5.4_en.pdf)
+* **PDF Manual (Japanese)**: [`Doc/WcwCookRadar_UserManual_v0.5.4_ja.pdf`](Doc/WcwCookRadar_UserManual_v0.5.4_ja.pdf)
 
 ### Demonstration Video (YouTube — 4K Captured in UE 5.8 `CitySample`)
 
-[![WCW Cook Radar v0.5.3 4K Trailer](https://img.youtube.com/vi/wlteJv5uWbo/maxresdefault.jpg)](https://www.youtube.com/watch?v=wlteJv5uWbo)
+[![WCW Cook Radar v0.5.4 4K Trailer](https://img.youtube.com/vi/wlteJv5uWbo/maxresdefault.jpg)](https://www.youtube.com/watch?v=wlteJv5uWbo)
 
 | Demo Video | Key Workflow Shown | YouTube Link |
 | ----- | ----- | ----- |
@@ -40,13 +40,14 @@
   * Outputs standalone zero-dependency `Saved/CookRadarReports/CookRadar_Latest.html` & `.json` with 200-row pagination, 1-line collapsible rows (`Intent` vs. `Cooked` vs. `Action`), Severity / AssetType (`Texture2D` / `StaticMesh` / `SkeletalMesh` / `Material`) / Platform / Rule filters, sorting, and instant `JP / EN` toggle.
   * **Cross-Platform Coalescing**: Multi-platform audits (`DefaultTargetPlatforms` or `-TargetPlatform=PlatA+PlatB`) merge identical findings into a single `All` (or `PlatA, PlatB`) row while preserving platform-specific differences.
   * **Folder Size Tree**: Per-directory breakdown summing estimated cooked VRAM across all scanned `Texture2D` assets (including healthy textures), reclaimable memory, and Error/Warning counts.
-  * **1-Click Jump**: `Open` connects to the running UE Editor via local HTTP bridge (`127.0.0.1:38420`), falling back cleanly to copying `Wcw.CookRadar.Open` when the Editor is offline.
+  * **2-Stage Selective Load & Single-Pass Multi-Platform Audit (`v0.5.4`)**: Stage 1 evaluates folder/name filters and conservative `AssetRegistry` tags on unloaded assets to prune non-matching assets with zero accuracy loss, loads each matched asset at most once across all target platforms, and caches Mip-0 pixel scans across platforms.
+  * **Instant-ACK Loopback Bridge (`127.0.0.1:38420..38434`)**: `Open` uses `file://`-safe JSONP/HTTP instant acknowledgment (`< 1 ms` pre-flight check + deferred next-tick asset load & Editor window focus, `15 s` timeout, and `window.focus` auto-reprobe) so heavy unloaded meshes and materials never time out in the browser.
 
 ![RuleSet Quick Actions](Doc/images/01_quick_actions.png)
 
 ![Preset Dropdown](Doc/images/02_preset_dropdown.png)
 
-![HTML Dashboard Material Filter](Doc/images/03_html_dashboard_material.png)
+![HTML Dashboard v0.5.4 Overview (UE Connected & Selective Load Stats)](Doc/images/03_html_dashboard_material.png)
 
 ### Repository Directory Structure
 
@@ -54,11 +55,11 @@ Place `WcwCookRadar` under `Plugins/WcwCookRadar/` in your Unreal project. This 
 
 ```text
 WcwCookRadar/
-├── WcwCookRadar.uplugin                 # Plugin descriptor (v0.5.3 Beta / Editor-only)
+├── WcwCookRadar.uplugin                 # Plugin descriptor (v0.5.4 Beta / Editor-only)
 ├── LICENSE                              # MIT License
 ├── Doc/                                 # PDF manuals (EN/JA) & README screenshots
-│   ├── WcwCookRadar_UserManual_v0.5.3_en.pdf
-│   ├── WcwCookRadar_UserManual_v0.5.3_ja.pdf
+│   ├── WcwCookRadar_UserManual_v0.5.4_en.pdf
+│   ├── WcwCookRadar_UserManual_v0.5.4_ja.pdf
 │   └── images/
 ├── README.md                            # Bilingual repository documentation (EN / JA)
 └── Source/
@@ -92,14 +93,14 @@ UnrealEditor-Cmd.exe YourProject.uproject -run=WcwCookRadar -TargetPlatform=Wind
 
 **[▲ Back to Top / English](#wcw-cook-radar-beta--unreal-engine-multi-platform-static-asset--cook-spec-auditor)**
 
-> **ベータ版公開について（`v0.5.3` Beta）**
+> **ベータ版公開について（`v0.5.4` Beta）**
 >
-> 本プラグインは現在 **`v0.5.3` Beta**（`WcwCookRadar.uplugin` にて `"IsBetaVersion": true`）として公開されています。実プロジェクトでの運用テストを重ねている段階のため、不具合や改善要望があれば Issue 等でお知らせください。
+> 本プラグインは現在 **`v0.5.4` Beta**（`WcwCookRadar.uplugin` にて `"IsBetaVersion": true`）として公開されています。実プロジェクトでの運用テストを重ねている段階のため、不具合や改善要望があれば Issue 等でお知らせください。
 
 `WCW Cook Radar` は、Unreal Engine 5（`UE 5.3–5.8+`）向けの純 C++（ランタイムオーバーヘッドゼロ）Editor & Commandlet プラグインです。**`Texture2D`** / **`StaticMesh`** / **`SkeletalMesh`** / **`Material`** を対象に、「アーティストが意図した設定（**Intent**）」と「プラットフォーム別の Cook 後実態（**`ITargetPlatform` + `UDeviceProfile` + `MinLOD`**）」の乖離を静的監査します。
 
-* **PDFマニュアル（日本語版）**: [`Doc/WcwCookRadar_UserManual_v0.5.3_ja.pdf`](Doc/WcwCookRadar_UserManual_v0.5.3_ja.pdf)
-* **PDFマニュアル（英語版）**: [`Doc/WcwCookRadar_UserManual_v0.5.3_en.pdf`](Doc/WcwCookRadar_UserManual_v0.5.3_en.pdf)
+* **PDFマニュアル（日本語版）**: [`Doc/WcwCookRadar_UserManual_v0.5.4_ja.pdf`](Doc/WcwCookRadar_UserManual_v0.5.4_ja.pdf)
+* **PDFマニュアル（英語版）**: [`Doc/WcwCookRadar_UserManual_v0.5.4_en.pdf`](Doc/WcwCookRadar_UserManual_v0.5.4_en.pdf)
 
 ### 主な特徴
 
@@ -116,7 +117,8 @@ UnrealEditor-Cmd.exe YourProject.uproject -run=WcwCookRadar -TargetPlatform=Wind
   * 外部ネットワーク不要の単一 HTML（`Saved/CookRadarReports/CookRadar_Latest.html`）を出力。200 件ページング、1 行折りたたみ（展開で `Intent / Cooked / Action` 表示）、種別（`Material` 含む）・重大度・プラットフォーム・ルールフィルタ、ソート、および右上の **`JP / EN`** 即時切替に対応。
   * **複数プラットフォーム横断統合**: `DefaultTargetPlatforms` や Commandlet で複数プラットフォームを監査した際、同一結果の検出行は `All`（または `"PlatA, PlatB"`）へ 1 行統合されます。
   * **Folder Size Tree**: フォルダ別の容量・検出件数ツリー一覧。問題のない正常な `Texture2D` を含む全スキャンテクスチャの推定 Cook 容量・削減見込・Error/Warning 件数を俯瞰できます。
-  * **1 クリックジャンプ**: `Open` ボタンはローカル HTTP ブリッジ（`127.0.0.1:38420`）経由で起動中の UE エディタへ直接遷移します（未起動時は `Copy UE Cmd` に自動フォールバック）。
+  * **2段階セレクティブロード & 単一パスマルチプラットフォーム監査 (`v0.5.4`)**: 検査精度を一切落とさず、Stage 1 でフォルダ・命名条件と未ロード資産の保守的 `AssetRegistry` タグ判定により対象外アセットの `GetAsset()` を事前枝刈りし、一致候補アセットも全プラットフォーム横断で最大 1 回のみロード（Mip0 ピクセル解析結果もキャッシュ共有）します。
+  * **Instant-ACK ループバックブリッジ (`127.0.0.1:38420..38434`)**: `Open` ボタンは `< 1 ms` の `IAssetRegistry` 事前確認で即座に HTTP `200 OK` を返し、次 Tick で遅延ロード＆エディタ前面化を行う Instant-ACK 方式（`file://` 直開き対応 JSONP・複数エディタ起動時の自動ポートフォールバック・フォーカス復帰時の自動再接続）に対応し、未ロードの巨大メッシュやマテリアルでもブラウザ側タイムアウトが起きません。
 
 ### 導入手順・Commandlet 実行例
 
